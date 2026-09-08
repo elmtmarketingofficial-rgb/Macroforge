@@ -5,8 +5,11 @@
    the pattern is deliberately broad: a date range like 2026-0101-2026-0101
    would be scrubbed too, and that costs nothing. */
 
-/* `?code=` / `&code=` in any URL, including the one the fetch error carries. */
-const QUERY_RE = /([?&](?:code|sync_?code)=)[^&\s"'`)\]]*/gi;
+/* `?code=` / `&code=` in any URL, including the one the fetch error carries.
+   The lookahead makes this idempotent: strings pass through here more than
+   once (redactError on the way out of a catch, then again at the stderr
+   boundary) and a second pass must not chew into its own placeholder. */
+const QUERY_RE = /([?&](?:code|sync_?code)=)(?!\[redacted\])[^&\s"'`)\]]*/gi;
 /* A bare code in XXXX-XXXX-XXXX-XXXX form. The server's own CODE_RE
    (api/sync.js:8) accepts any [A-Z0-9], so match that, not the narrower
    alphabet the generator uses. Case-insensitive: an unnormalised env value

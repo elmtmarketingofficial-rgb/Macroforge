@@ -172,6 +172,7 @@ export function serveStdio({ session, input, output, log = () => {}, maxLineByte
     /* Batches were removed in the 2025-06-18 spec but 2024-11-05 clients may
        still send them, and answering is cheaper than refusing. */
     if (Array.isArray(msg)) {
+      if (!msg.length) { write(fail(null, INVALID_REQUEST, 'Empty batch.')); return; }
       const replies = (await Promise.all(msg.map((m) => session.handle(m)))).filter(Boolean);
       if (replies.length) write(replies);
       return;

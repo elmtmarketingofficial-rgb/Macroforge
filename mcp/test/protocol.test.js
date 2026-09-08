@@ -92,6 +92,12 @@ describe('JSON-RPC framing', () => {
     expect(JSON.parse(h.chunks[0]).result.content[0].text).toContain('"late": true');
   });
 
+  it('rejects an empty batch instead of going silent', async () => {
+    const h = harness();
+    await h.send([]);
+    expect(h.messages()[0]).toMatchObject({ id: null, error: { code: -32600 } });
+  });
+
   it('ignores a response from the client — this server never sends requests', async () => {
     const h = harness();
     await h.send({ jsonrpc: '2.0', id: 1, result: {} });

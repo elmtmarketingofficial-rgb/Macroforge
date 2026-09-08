@@ -10,6 +10,7 @@
  * has nothing on the server, so this program has nothing to read and says so.
  * Turning sync off in the app turns this off with it.
  */
+import './lib/require-node.js'; // must stay first: it guards the imports below
 import process from 'node:process';
 import { loadConfig } from './lib/config.js';
 import { createSyncClient } from './lib/client.js';
@@ -19,7 +20,6 @@ import { redact, redactError } from './lib/redact.js';
 
 const NAME = 'macroforge';
 const VERSION = '0.1.0';
-const MIN_NODE = [22, 18, 0];
 
 /* Every byte of diagnostic output leaves through here, and it is scrubbed at
    this boundary rather than at each call site — a guarantee that depends on
@@ -27,25 +27,24 @@ const MIN_NODE = [22, 18, 0];
    client-supplied string cannot forge a log line. */
 const logLine = (msg) => process.stderr.write(`[macroforge-mcp] ${redact(msg).replace(/[\r\n]+/g, ' ')}\n`);
 
-/* stdout is the protocol channel: a stray console.log anywhere in the process,
-   including inside a dependency, would corrupt the stream and the client would
-   see a parse error. Console output is re-pointed at stderr before anything
-   else runs, which also puts it through the scrubber above. */
+/* stdout is the protocol channel: a stray console write anywhere in the
+   process would corrupt the stream and the client would see a parse error.
+   Every console method that targets stdout is re-pointed at stderr, which also
+   puts it through the scrubber above. */
 console.log = (...a) => logLine(a.map(String).join(' '));
-console.info = console.log;
-console.debug = console.log;
-console.warn = (...a) => logLine(a.map(String).join(' '));
-
-function checkNode() {
-  const [maj, min] = process.versions.node.split('.').map(Number);
-  const [rmaj, rmin] = MIN_NODE;
-  if (maj > rmaj || (maj === rmaj && min >= rmin)) return;
-  logLine(
-    `Node ${process.versions.node} is too old. This server runs the app's TypeScript engines directly, which ` +
-    `needs Node ${MIN_NODE.join('.')} or newer (native type stripping and module.registerHooks).`,
-  );
-  process.exit(1);
+for (const m of ['info', 'debug', 'warn', 'dir', 'table', 'group', 'groupEnd', 'groupCollapsed', 'count', 'countReset', 'time', 'timeEnd', 'timeLog', 'trace', 'assert']) {
+  console[m] = console.log;
 }
+
+/* The last output path that would otherwise bypass the scrubber: Node's own
+   handler prints a raw stack, and a stack can carry the request URL — and so
+   the sync code — even when the message does not. */
+const fatal = (label) => (err) => {
+  logLine(`${label}: ${redactError(err)}`);
+  process.exit(1);
+};
+process.on('uncaughtException', fatal('uncaught exception'));
+process.on('unhandledRejection', fatal('unhandled rejection'));
 
 const INSTRUCTIONS = [
   'MacroForge is a macro, meal-planning and training app. These tools read one user\'s synced data, read-only.',
@@ -64,8 +63,6 @@ const INSTRUCTIONS = [
 ].join('\n');
 
 async function main() {
-  checkNode();
-
   const config = loadConfig();
   if (!config.ok) logLine(`not configured: ${config.reason}`);
   else logLine(`reading ${config.baseUrl}/api/sync (sync code configured; not logged)`);
@@ -80,7 +77,7 @@ async function main() {
     tools: TOOLS,
     log: logLine,
     async callTool(name, args) {
-      if (!config.ok) return { inputError: config.message };
+      if (!config.ok) return { inputError: redact(config.message) };
       const snapshot = await client.read();
       return callTool(name, args, { snapshot, config, today: todayISO() });
     },

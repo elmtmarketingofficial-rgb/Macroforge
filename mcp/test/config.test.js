@@ -38,6 +38,33 @@ describe('loadConfig', () => {
   it('allows http on loopback so `vercel dev` works', () => {
     expect(loadConfig({ MACROFORGE_SYNC_CODE: CODE, MACROFORGE_BASE_URL: 'http://127.0.0.1:3000' }).baseUrl).toBe('http://127.0.0.1:3000');
     expect(loadConfig({ MACROFORGE_SYNC_CODE: CODE, MACROFORGE_BASE_URL: 'http://localhost:3000/' }).baseUrl).toBe('http://localhost:3000');
+    expect(loadConfig({ MACROFORGE_SYNC_CODE: CODE, MACROFORGE_BASE_URL: 'http://[::1]:3000' }).ok).toBe(true);
+  });
+
+  /* This is a security gate, so the shapes that must NOT pass are pinned here.
+     The check is a Set membership test against a parsed url.hostname — never a
+     prefix, never a pattern, never an interpolated string — and these cases
+     exist so that stays true after the next edit. */
+  it.each([
+    ['a host that merely starts with localhost', 'http://localhost.evil.com'],
+    ['a host that merely starts with the loopback IP', 'http://127.0.0.1.evil.com'],
+    ['loopback smuggled into userinfo', 'http://localhost@evil.com'],
+    ['loopback as a subdomain label', 'http://evil.com/localhost'],
+    ['a non-http scheme pointed at loopback', 'ftp://localhost/x'],
+    ['websockets to loopback', 'ws://127.0.0.1:3000'],
+    ['plain http to production', 'http://macroforge.club'],
+  ])('rejects %s', (_label, url) => {
+    const c = loadConfig({ MACROFORGE_SYNC_CODE: CODE, MACROFORGE_BASE_URL: url });
+    expect(c.ok).toBe(false);
+    expect(c.reason).toBe('insecure-base-url');
+  });
+
+  it('allows userinfo that only looks like another host — the host really is loopback', () => {
+    expect(loadConfig({ MACROFORGE_SYNC_CODE: CODE, MACROFORGE_BASE_URL: 'http://evil.com@localhost:3000' }).ok).toBe(true);
+  });
+
+  it('drops any query or fragment the base URL carried', () => {
+    expect(loadConfig({ MACROFORGE_SYNC_CODE: CODE, MACROFORGE_BASE_URL: 'https://example.test/x?code=LEAK#frag' }).baseUrl).toBe('https://example.test/x');
   });
 
   it('strips a trailing slash so URLs do not double up', () => {

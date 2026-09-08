@@ -26,12 +26,25 @@ const arr = (v) => (Array.isArray(v) ? v : []);
    guaranteed. Dropping non-objects here means every reader below can assume a
    record is a record — one null in a food log otherwise takes a whole tool
    down with a TypeError. */
-const objects = (v) => arr(v).filter((r) => r && typeof r === 'object');
+const objects = (v) => arr(v).filter((r) => r && typeof r === 'object' && !Array.isArray(r));
 const store = (data, name) => objects(data && data[name]);
 const settingsOf = (data) => (data && typeof data.settings === 'object' && data.settings) || {};
 const unitOf = (s) => (s.unit === 'kg' ? 'kg' : 'lb');
-/* Same rule as App.jsx:67 — the user's own meals, or the defaults if unset. */
-const mealsOf = (s) => (s.meals && s.meals.length ? s.meals : reminders.DEFAULT_MEALS);
+/* The app's own migration (reminders.ts:106), which App.jsx:2641 runs over
+   settings.meals on load — so this reports the labels and ids the user is
+   actually looking at, including for a payload written by an older build. It
+   returns DEFAULT_MEALS for an empty list, which is App.jsx:67's rule too. */
+const mealsOf = (s) => reminders.migrateMeals(objects(s.meals));
+
+/* Keys that are not safe to use as a bare object property. src/lib/grocery.ts
+   aggregates into a `{}` keyed by lower-cased food name, so a food called
+   `__proto__` writes through to Object.prototype and a food called
+   `constructor` produces a junk row. That is the app's code and not this
+   package's to change, but this process is long-lived where a browser tab is
+   not, so the records are filtered before they reach it and the count of what
+   was dropped is reported rather than swallowed. */
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const safeName = (r) => !UNSAFE_KEYS.has(String((r && r.name) || '').trim().toLowerCase());
 
 function targetsOf(s) {
   const g = s.goals || {};
@@ -203,7 +216,11 @@ export const TOOLS = [
       const totals = entryMacros(entries);
       const extras = entryExtras(entries);
       const waterMl = store(d, 'water').filter((w) => w.date === day).reduce((sum, w) => sum + num(w.ml), 0);
-      const score = dayScore(totals, s.goals || {});
+      /* An unlogged day has no score, not a score of zero. dayScore returns 0
+         for empty totals (engine.ts:107), which reads as "hit none of your
+         targets" rather than "nothing was logged" — and macroforge_adherence
+         already makes that distinction, so the two must not disagree. */
+      const score = entries.length ? dayScore(totals, s.goals || {}) : null;
       return {
         hasData: true,
         date: day,
@@ -217,7 +234,11 @@ export const TOOLS = [
         water: { ml: Math.round(waterMl), targetMl: num(s.waterMl) || null },
         /* dayScore is null when no targets exist — a missing score, not a zero. */
         adherenceScore: score,
-        adherenceNote: score == null ? 'No macro targets are set, so this day cannot be scored.' : 'Fraction of the four targets hit (protein, carbs, fat, calories).',
+        adherenceNote: score != null
+          ? 'Fraction of the four targets hit (protein, carbs, fat, calories).'
+          : entries.length
+            ? 'No macro targets are set, so this day cannot be scored.'
+            : 'Nothing is logged for this day, so there is nothing to score.',
         byMeal: byMeal(entries, mealsOf(s)),
       };
     },
@@ -268,9 +289,15 @@ export const TOOLS = [
               weighIns: tdee.weighIns,
             },
         /* What the coach WOULD propose. Not the user's current targets — those
-           are macroforge_targets, and they may well be set to something else. */
-        coachSuggestion: tdee.ok && trendWeight > 0
-          ? { ...suggestMacros({ tdee: tdee.tdee, goalType: coach.goalType || 'maintain', rate: coach.rate || 0, trendWeight, unit }), basis: `adaptive TDEE ${tdee.tdee} kcal, goal "${coach.goalType || 'maintain'}" at ${num(coach.rate) || 0} ${unit}/week`, note: 'What the app\'s coach would suggest from this data. It is not necessarily what the user\'s targets are set to.' }
+           are macroforge_targets, and they may well be set to something else.
+           A missing coach goal is left missing rather than defaulted: guessing
+           "maintain at 0" against an app that defaults to "cut at 1" is a
+           ~500 kcal/day difference presented as the app's own suggestion. */
+        coachSuggestion: tdee.ok && trendWeight > 0 && coach.goalType
+          ? { ...suggestMacros({ tdee: tdee.tdee, goalType: coach.goalType, rate: coach.rate, trendWeight, unit }), basis: `adaptive TDEE ${tdee.tdee} kcal, goal "${coach.goalType}" at ${num(coach.rate)} ${unit}/week`, note: 'What the app\'s coach would suggest from this data. It is not necessarily what the user\'s targets are set to.' }
+          : null,
+        coachSuggestionUnavailable: tdee.ok && trendWeight > 0 && !coach.goalType
+          ? 'No coach goal (cut / maintain / gain) is set in the synced settings, and this does not guess one. Settings -> Coach in the app.'
           : null,
       };
     },
@@ -287,7 +314,7 @@ export const TOOLS = [
         from: { type: 'string', description: 'Start date, YYYY-MM-DD. Defaults to 30 days ago.' },
         to: { type: 'string', description: 'End date, YYYY-MM-DD. Defaults to today.' },
         exercise: { type: 'string', description: 'Only return this lift, matched case-insensitively by name.' },
-        limit: { type: 'number', description: 'Maximum workouts to return, newest first. Default 20, max 200.' },
+        limit: { type: 'number', description: 'Maximum workouts to return, newest first, after any exercise filter. Default 20, max 200.' },
       },
       additionalProperties: false,
     },
@@ -316,7 +343,7 @@ export const TOOLS = [
         };
       };
 
-      const workouts = inRange.slice(0, limit).map((w) => {
+      const shapeWorkout = (w) => {
         const exercises = objects(w.exercises).filter((ex) => !wanted || String(ex.name || '').trim().toLowerCase() === wanted).map(shapeExercise);
         return {
           date: w.date,
@@ -325,7 +352,13 @@ export const TOOLS = [
           setCount: exercises.reduce((sum, ex) => sum + ex.setCount, 0),
           volume: exercises.reduce((sum, ex) => sum + ex.volume, 0),
         };
-      }).filter((w) => !wanted || w.exercises.length);
+      };
+
+      /* Shape and filter the whole range first, then cut to `limit`. Limiting
+         before filtering answers "the last 20 workouts, of which some were
+         bench" when the caller asked for the last 20 bench sessions. */
+      const matching = inRange.map(shapeWorkout).filter((w) => !wanted || w.exercises.length);
+      const workouts = matching.slice(0, limit);
 
       /* All-time bests, deliberately not clipped to the range: "is my bench
          going up" is not a question about the last 30 days. */
@@ -336,8 +369,11 @@ export const TOOLS = [
           if (!name || (wanted && name.toLowerCase() !== wanted)) continue;
           for (const st of objects(ex.sets)) {
             const v = e1rm(st.weight, st.reps);
-            const prev = best.get(name.toLowerCase());
-            if (v > 0 && (!prev || v > prev.e1rm)) best.set(name.toLowerCase(), { exercise: name, e1rm: round(v), weight: num(st.weight), reps: num(st.reps), date: w.date });
+            const key = name.toLowerCase();
+            const prev = best.get(key);
+            /* Compared raw and rounded only on the way out: comparing against
+               an already-rounded stored best lets 234.32 displace 234.34. */
+            if (v > 0 && (!prev || v > prev.raw)) best.set(key, { exercise: name, raw: v, weight: num(st.weight), reps: num(st.reps), date: w.date });
           }
         }
       }
@@ -348,10 +384,16 @@ export const TOOLS = [
         range: { from: r.from, to: r.to },
         ...(wanted ? { exerciseFilter: args.exercise } : {}),
         workoutsInRange: inRange.length,
+        workoutsMatching: matching.length,
         workoutsReturned: workouts.length,
-        totalVolumeInRange: workouts.reduce((sum, w) => sum + w.volume, 0),
+        /* Every matching workout in the range, not just the ones `limit` let
+           through — the field name is a claim about the range, and a silently
+           truncated total sitting next to workoutsInRange contradicts it. */
+        totalVolumeInRange: matching.reduce((sum, w) => sum + w.volume, 0),
         workouts,
-        allTimeBestE1rm: [...best.values()].sort((a, b) => b.e1rm - a.e1rm),
+        allTimeBestE1rm: [...best.values()]
+          .map(({ raw, ...b }) => ({ ...b, e1rm: round(raw) }))
+          .sort((a, b) => b.e1rm - a.e1rm),
         e1rmMethod: 'Epley: weight x (1 + reps / 30)',
       };
     },
@@ -513,8 +555,19 @@ export const TOOLS = [
 
       /* aggregatePlan is src/lib/grocery.ts — tested, but not what builds the
          in-app list (the app's planner runs the other way, groceries -> plan).
-         Reported as a cross-check and labelled as one. */
-      const required = aggregatePlan({ plan: store(d, 'plan'), recipes: store(d, 'recipes'), foods: store(d, 'foods'), from: r.from, to: r.to })
+         Reported as a cross-check and labelled as one.
+
+         It keys a bare object by food name, so anything named __proto__ or
+         constructor is withheld here rather than allowed to write through to
+         Object.prototype in a process that stays up for a whole session. */
+      const planIn = store(d, 'plan');
+      const foodsIn = store(d, 'foods');
+      const recipesIn = store(d, 'recipes');
+      const safePlan = planIn.filter(safeName);
+      const safeFoods = foodsIn.filter(safeName);
+      const withheld = (planIn.length - safePlan.length) + (foodsIn.length - safeFoods.length);
+      const required = aggregatePlan({ plan: safePlan, recipes: recipesIn, foods: safeFoods, from: r.from, to: r.to })
+        .filter(safeName)
         .map((g) => ({ name: g.name, category: g.category, qty: round(g.qty), unit: g.unitLabel === 'g' ? 'g' : 'serving' }))
         .sort((a, b) => (a.category === b.category ? (a.name < b.name ? -1 : 1) : a.category < b.category ? -1 : 1));
 
@@ -531,6 +584,7 @@ export const TOOLS = [
           itemCount: required.length,
           items: required,
           note: 'Ingredients the planned meals in this range add up to, aggregated from the plan. MacroForge builds plans FROM the shopping list rather than the reverse, so treat this as a cross-check against what is already on the list, not as the list the app produced.',
+          ...(withheld ? { withheld, withheldReason: 'Records whose name is a reserved JavaScript object key (__proto__, constructor, prototype) are excluded from this aggregation. Reported rather than dropped silently.' } : {}),
         },
       };
     },

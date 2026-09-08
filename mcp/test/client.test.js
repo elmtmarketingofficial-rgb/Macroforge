@@ -45,6 +45,48 @@ describe('createSyncClient', () => {
     expect(h.calls).toHaveLength(1);
   });
 
+  it('calls a rev-with-no-data empty on EVERY path, not just the first read', async () => {
+    /* api/sync.js:30-36 returns {rev, data: null} whenever the rev key exists
+       but the blob is missing or fails to parse. If the cached read then said
+       "not empty", the tools would report a real day of zeroes for a read that
+       actually failed — and an assistant would tell the user they ate nothing. */
+    const h = harness({ responses: [json({ rev: 5, data: null }), json({ rev: 5, unchanged: true })] });
+
+    expect((await h.client.read()).empty).toBe(true); // fresh
+    h.clock.t += 1_000;
+    expect((await h.client.read()).empty).toBe(true); // cache hit
+    h.clock.t += 31_000;
+    expect((await h.client.read()).empty).toBe(true); // revalidated, unchanged
+  });
+
+  it('collapses concurrent reads into one request for the same snapshot', async () => {
+    const h = harness({ responses: [json({ rev: 2, data: { settings: {} } })] });
+    const all = await Promise.all([h.client.read(), h.client.read(), h.client.read()]);
+    expect(h.calls).toHaveLength(1);
+    expect(all.every((r) => r.rev === 2)).toBe(true);
+  });
+
+  it('refuses to follow a redirect — the destination was never checked for https', async () => {
+    const h = harness({ responses: [{ ok: false, status: 302, json: async () => ({}) }] });
+    await expect(h.client.read()).rejects.toMatchObject({ kind: 'redirect', status: 302 });
+    expect(h.calls[0].opts.redirect).toBe('manual');
+  });
+
+  it('does not quote the response body when it fails to parse', async () => {
+    // V8 puts a fragment of the body into a JSON parse error, and the body is health data.
+    const h = harness({ responses: [{ ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token \'h\', "chicken 340g" is not valid JSON'); } }] });
+    let thrown;
+    try { await h.client.read(); } catch (err) { thrown = err; }
+    expect(thrown.kind).toBe('parse');
+    expect(thrown.message).not.toContain('chicken');
+  });
+
+  it('still times out when the body stalls after the headers arrive', async () => {
+    const abort = Object.assign(new Error('aborted'), { name: 'AbortError' });
+    const h = harness({ responses: [{ ok: true, status: 200, json: async () => { throw abort; } }] });
+    await expect(h.client.read()).rejects.toMatchObject({ kind: 'timeout' });
+  });
+
   it('treats rev 0 as "nothing synced yet", not as a failure', async () => {
     const h = harness({ responses: [json({ rev: 0, data: null })] });
     const out = await h.client.read();

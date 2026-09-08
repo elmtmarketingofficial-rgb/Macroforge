@@ -84,8 +84,10 @@ describe('end to end, driven by the reference MCP client', () => {
       'macroforge_adherence', 'macroforge_daily_intake', 'macroforge_grocery_list', 'macroforge_meal_plan',
       'macroforge_status', 'macroforge_targets', 'macroforge_training_log', 'macroforge_weight_and_tdee',
     ]);
-    // v1 is read-only. A mutating verb in the leading position would be a new
-    // capability, and it does not get to arrive quietly.
+    /* A naming check only — it says nothing about behaviour. The assertion
+       that actually holds "read-only" is the one below on the requests the
+       stub received; this exists so a new mutating tool cannot be added
+       without someone editing a test that says so out loud. */
     const mutating = /^macroforge_(log|add|create|update|edit|set|delete|remove|clear|write|push|post|sync)_/;
     expect(tools.filter((t) => mutating.test(t.name))).toEqual([]);
   });

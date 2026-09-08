@@ -42,13 +42,18 @@ export function loadConfig(env = process.env) {
   } catch {
     return { ok: false, reason: 'bad-base-url', message: `MACROFORGE_BASE_URL is not a URL: ${baseRaw}` };
   }
-  /* http is allowed only against a loopback host, for `vercel dev`. Anywhere
-     else it would put weigh-ins and food logs on the wire in the clear. */
-  if (url.protocol !== 'https:' && !LOCAL_HOSTS.has(url.hostname)) {
+  /* https anywhere, or http against loopback for `vercel dev`. Stated as an
+     allowlist of two literal shapes rather than "not https implies loopback",
+     which also admitted ftp:, ws: and anything else pointed at localhost.
+     `url.hostname` is parsed and normalised, and it is compared against a Set
+     of literals — no prefix match, no interpolation. That is what keeps
+     `localhost.evil.com` and `127.0.0.1.evil.com` out. */
+  const secure = url.protocol === 'https:' || (url.protocol === 'http:' && LOCAL_HOSTS.has(url.hostname));
+  if (!secure) {
     return {
       ok: false,
       reason: 'insecure-base-url',
-      message: `MACROFORGE_BASE_URL must be https (this is health data). Got ${url.protocol}//${url.hostname}.`,
+      message: `MACROFORGE_BASE_URL must be https (this is health data), or http on loopback for local development. Got ${url.protocol}//${url.hostname}.`,
     };
   }
 

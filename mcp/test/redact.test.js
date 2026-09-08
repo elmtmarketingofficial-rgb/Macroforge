@@ -22,6 +22,11 @@ describe('redact', () => {
   it('leaves ordinary text alone', () => {
     expect(redact('HTTP 500 from the sync endpoint')).toBe('HTTP 500 from the sync endpoint');
   });
+  it('is idempotent — strings pass through it more than once', () => {
+    const once = redact(`https://macroforge.club/api/sync?code=${CODE}&sinceRev=3`);
+    expect(redact(once)).toBe(once);
+    expect(redact(redact(redact(`bare ${CODE}`)))).toBe('bare [redacted-sync-code]');
+  });
 });
 
 describe('redactError', () => {

@@ -94,7 +94,9 @@ Restart the client. It should list eight `macroforge_*` tools. Ask it
   in the process that touches your data. The MCP SDK is a devDependency, used
   by the tests to check compatibility, and is never loaded at runtime.
 - **In transit it is TLS.** The server refuses a plaintext `http://` base URL
-  for anything but loopback, because this is health data.
+  for anything but loopback, because this is health data. It also does not
+  follow redirects — a redirect would carry your sync code to a destination
+  that was never checked.
 - **Your sync code is never logged**, not to stderr and not into an error
   message. Anything that could carry it — a failed request URL, an exception
   from the network stack — is scrubbed on the way out.
@@ -115,11 +117,12 @@ npm install
 npm test
 ```
 
-83 tests. The interesting one is `test/e2e.test.js`: it stands up a stub of
+106 tests. The interesting one is `test/e2e.test.js`: it stands up a stub of
 `/api/sync`, spawns this server as a real child process, and drives it with the
 official MCP SDK's own client. Compatibility is measured against the reference
-implementation rather than asserted — and the same test checks that the sync
-code never appears in a tool result or in the server's stderr.
+implementation rather than asserted — and the same test checks that every
+request it made was a `GET`, and that the sync code appears in neither a tool
+result nor the server's stderr.
 
 The app's own test suite (`npm test` in the repo root) does not include these,
 so it keeps working without installing anything here.

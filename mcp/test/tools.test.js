@@ -234,7 +234,98 @@ describe('macroforge_grocery_list', () => {
   });
 });
 
+describe('the two tools that score days must agree', () => {
+  it('both call an unlogged day unscored, not a day that hit none of its targets', async () => {
+    const gap = day(4);
+    const data = makePayload(TODAY);
+    data.log = data.log.filter((e) => e.date !== gap);
+
+    const intake = await run('macroforge_daily_intake', { date: gap }, data);
+    expect(intake.entryCount).toBe(0);
+    expect(intake.adherenceScore).toBeNull(); // engine.ts:107 returns 0 here; 0 would read as "hit none of four"
+    expect(intake.adherenceNote).toContain('Nothing is logged');
+
+    const adherence = await run('macroforge_adherence', {}, data);
+    expect(adherence.days.find((x) => x.date === gap).score).toBeNull();
+  });
+});
+
+describe('numbers that make a claim about a range', () => {
+  it('totals volume over every matching workout, not just the ones limit returned', async () => {
+    const data = makePayload(TODAY);
+    data.workouts = [0, 1, 2, 3, 4].map((i) => ({
+      id: `v${i}`, date: day(i), title: `S${i}`,
+      exercises: [{ id: `e${i}`, name: 'Squat', sets: [{ id: `s${i}`, weight: 100, reps: 10 }] }],
+    }));
+    const all = await run('macroforge_training_log', {}, data);
+    expect(all).toMatchObject({ workoutsInRange: 5, workoutsReturned: 5, totalVolumeInRange: 5000 });
+
+    const capped = await run('macroforge_training_log', { limit: 2 }, data);
+    expect(capped.workoutsReturned).toBe(2);
+    expect(capped.totalVolumeInRange).toBe(5000); // the range total is unchanged by a display limit
+  });
+
+  it('applies the exercise filter before the limit, so a lift filter returns that lift', async () => {
+    const data = makePayload(TODAY);
+    data.workouts = [0, 1, 2, 3].map((i) => ({
+      id: `w${i}`, date: day(i), title: `S${i}`,
+      exercises: [{ id: `e${i}`, name: i === 3 ? 'Bench Press' : 'Squat', sets: [{ id: `s${i}`, weight: 100, reps: 5 }] }],
+    }));
+    const r = await run('macroforge_training_log', { exercise: 'Bench Press', limit: 2 }, data);
+    expect(r.workoutsReturned).toBe(1); // the bench session is 4th-newest; limiting first would have missed it
+    expect(r.workouts[0].exercises[0].name).toBe('Bench Press');
+  });
+});
+
+describe('settings the app would have defaulted', () => {
+  it('will not invent a coach goal to produce a suggestion', async () => {
+    /* The app's DEFAULT_SETTINGS coach is cut at 1 lb/week; guessing
+       "maintain at 0" instead is ~500 kcal/day, presented as the app's own
+       suggestion. Absent is the honest answer. */
+    const data = makePayload(TODAY);
+    delete data.settings.coach;
+    const r = await run('macroforge_weight_and_tdee', {}, data);
+    expect(r.adaptiveTdee.available).toBe(true);
+    expect(r.coachSuggestion).toBeNull();
+    expect(r.coachSuggestionUnavailable).toContain('does not guess one');
+  });
+
+  it('migrates legacy meal ids the way the app does on load', async () => {
+    const data = makePayload(TODAY);
+    data.settings.meals = [
+      { id: 'm1', label: 'Breakfast', time: '08:00' },
+      { id: 'm2', label: 'Lunch', time: '13:00' },
+      { id: 'm3', label: 'Dinner', time: '19:00' },
+    ];
+    const r = await run('macroforge_targets', {}, data);
+    expect(r.meals.map((m) => m.id)).toEqual(['breakfast', 'lunch', 'dinner', 'snack']);
+  });
+});
+
 describe('hostile or half-broken synced data', () => {
+  it('does not let a food named __proto__ pollute Object.prototype', async () => {
+    /* src/lib/grocery.ts aggregates into a bare {} keyed by food name. In a
+       browser tab that resets on reload; this server stays up for a session. */
+    const data = makePayload(TODAY);
+    data.foods.push({ id: 'f-evil', name: '__proto__', category: 'Other', protein: 1, carbs: 1, fat: 1 });
+    data.plan.push({ id: 'p-evil', date: TODAY, meal: 'dinner', refType: 'food', refId: 'f-evil', name: '__proto__', servings: 3, protein: 1, carbs: 1, fat: 1 });
+
+    const r = await run('macroforge_grocery_list', {}, data);
+    expect(Object.prototype.hasOwnProperty.call(Object.prototype, 'qty')).toBe(false);
+    expect({}.qty).toBeUndefined();
+    expect(r.planRequires.items.some((i) => i.name === '__proto__')).toBe(false);
+    expect(r.planRequires.withheld).toBe(2); // reported, not silently dropped
+  });
+
+  it('does not emit a junk row for a food named constructor', async () => {
+    const data = makePayload(TODAY);
+    data.foods.push({ id: 'f-c', name: 'constructor', category: 'Other', protein: 1, carbs: 1, fat: 1 });
+    data.plan.push({ id: 'p-c', date: TODAY, meal: 'dinner', refType: 'food', refId: 'f-c', name: 'constructor', servings: 1, protein: 1, carbs: 1, fat: 1 });
+    const r = await run('macroforge_grocery_list', {}, data);
+    expect(r.planRequires.items.every((i) => i.name && i.qty != null)).toBe(true);
+  });
+
+
   /* The snapshot is whatever some device pushed. None of this should take a
      tool down — a crash here is a tool the assistant simply cannot use. */
   it('survives nulls and non-objects scattered through every store', async () => {

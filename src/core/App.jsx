@@ -5,7 +5,7 @@ import {
   CalendarDays, BarChart3, Settings, Download, Upload, Copy, Trophy,
   Pause, Play, RotateCcw, Search, BookOpen, Utensils, Scale, Zap, Star,
   ChefHat, CalendarRange, Sparkles, ClipboardList, History, ArrowRight,
-  Globe, BadgeCheck, WifiOff, ScanLine, Bell, GlassWater, Package, RefreshCw, MessageSquare, Camera
+  Globe, BadgeCheck, WifiOff, ScanLine, Bell, GlassWater, Package, RefreshCw, MessageSquare, Camera, Crown, Users
 } from 'lucide-react';
 import {
   num, round, calsFrom, e1rm, todayISO, parseISO, addDays, daysBetween, fmtDate,
@@ -24,7 +24,8 @@ const nameMatches = (name, q) => {
 import { generatePlan, takeFromPantry, returnToPantry, reconcileTaken, recipeConsumption } from '../lib/planner';
 import { remainingGap } from '../lib/pyramid';
 import { DEFAULT_MEALS, DEFAULT_SHOPPING, addMeal, kindForTime, migrateMeals, minutesOf, slotsOf, dueMealReminders, dueNudges, dueShoppingReminder, fireKey } from '../lib/reminders';
-import { makeSyncCode, normSyncCode, threeWayMerge, joinMerge, payloadsEqual, SYNC_STORES } from '../lib/sync';
+import { makeSyncCode, normSyncCode, threeWayMerge, joinMerge, payloadsEqual, planPull, shouldMerge, SYNC_STORES } from '../lib/sync';
+import { resolveTargets, describeAccess } from '../lib/elite.js';
 import { makeStarterLibrary, upgradeStarterLibrary, mergeStarterLibrary, STARTER_FOODS, STARTER_RECIPES } from '../lib/starter';
 import { trackOnce, trackDaily, hasFired } from '../lib/track';
 import { storage } from '../storage';
@@ -32,6 +33,12 @@ import { storage } from '../storage';
 /* Barcode scanner loads lazily — camera + decoder stay out of the main bundle */
 const Scanner = React.lazy(() => import('./Scanner.jsx'));
 const PhotoSnap = React.lazy(() => import('./PhotoSnap.jsx'));
+/* Elite and the trainer screen load only for someone who opens them */
+const lazyElite = (name) => React.lazy(() => import('./Elite.jsx').then((m) => ({ default: m[name] })));
+const EliteModal = lazyElite('EliteModal');
+const TrainerModal = lazyElite('TrainerModal');
+const TrainerCoachCard = lazyElite('TrainerCoachCard');
+const CoachChat = lazyElite('CoachChat');
 import { T, MACROS, MK, display, mono } from './tokens';
 
 /* Recharts loads in its own lazy chunk — see Charts.jsx */
@@ -256,6 +263,8 @@ function CheckToggle({ checked, onToggle, label }) {
     </button>
   );
 }
+/* shared with the lazily loaded Elite screens (Elite.jsx) so they look the same */
+export { Card, Label, Modal, PrimaryBtn, Chip, NumField, TextField, Select, CheckToggle, MIcon };
 const recipeMacros = (recipe, foods) => (recipe.items || []).reduce((a, it) => {
   const fd = foods.find((f) => f.id === it.foodId); if (!fd) return a;
   const q = num(it.servings) || 0; // grams for per-100g foods
@@ -1050,6 +1059,7 @@ function PlanView({ settings, setSettings, plan, setPlan, groceries, setGrocerie
                         <div className="text-sm truncate" style={{ color: T.text, fontWeight: 600, textDecoration: it.checked ? 'line-through' : 'none' }}>
                           {it.name} {it.unitLabel === 'g' ? <span style={{ color: T.faint, fontWeight: 500 }}>{round(q)} g</span> : q !== 1 && <span style={{ color: T.faint, fontWeight: 500 }}>×{round(q)}</span>}
                           {it.source === 'generated' && <span style={{ fontSize: 9, color: T.lime, background: T.limeDim, borderRadius: 5, padding: '1px 5px', marginLeft: 6, fontWeight: 700 }}>PLAN</span>}
+                          {it.source === 'trainer' && <span title={it.loggedBy?.at ? `Added ${new Date(it.loggedBy.at).toLocaleDateString()}` : undefined} style={{ fontSize: 9, color: T.orange, background: 'rgba(255,122,69,0.13)', borderRadius: 5, padding: '1px 5px', marginLeft: 6, fontWeight: 700 }}>{String(it.loggedBy?.name || 'trainer').toUpperCase()}</span>}
                         </div>
                         <div className="flex items-center gap-2 mt-0.5" style={{ ...mono, fontSize: 11 }}>{MK.map((k) => <span key={k} style={{ color: MACROS[k].color }}>{round(num(it[k]) * q)}{k[0]}</span>)}<span style={{ color: T.faint }}>· {Math.round(calsFrom(it.protein, it.carbs, it.fat) * q)} kcal</span></div>
                       </div>
@@ -1367,7 +1377,7 @@ function TrainView({ workouts, setWorkouts, routines, setRoutines, unit, setUnit
             <div key={w.id} className="rounded-2xl overflow-hidden" style={{ background: T.panel, border: `1px solid ${isOpen ? T.borderHi : T.border}` }}>
               <div className="flex items-center gap-3 px-3.5 py-3 cursor-pointer" onClick={() => toggle(w.id)}>
                 <div className="flex items-center justify-center rounded-lg shrink-0" style={{ width: 42, height: 42, background: T.limeDim, border: `1px solid ${T.border}` }}><Dumbbell size={18} style={{ color: T.lime }} /></div>
-                <div className="flex-1 min-w-0"><div className="text-sm truncate" style={{ color: T.text, fontWeight: 700 }}>{w.title || 'Untitled session'}</div><div className="text-xs mt-0.5" style={{ color: T.faint }}>{fmtDate(w.date)} · {(w.exercises || []).length} exercises · {woSets(w)} sets</div></div>
+                <div className="flex-1 min-w-0"><div className="text-sm truncate" style={{ color: T.text, fontWeight: 700 }}>{w.title || 'Untitled session'}</div><div className="text-xs mt-0.5" style={{ color: T.faint }}>{fmtDate(w.date)} · {(w.exercises || []).length} exercises · {woSets(w)} sets</div>{w.loggedBy && <div className="text-xs truncate" style={{ color: T.orange, fontWeight: 600 }}>Logged by {w.loggedBy.name}{w.loggedBy.at ? ` · ${fmtDate(String(w.loggedBy.at).slice(0, 10), { month: 'short', day: 'numeric' })}` : ''}</div>}</div>
                 <div className="text-right shrink-0">
                   <div style={{ ...mono, fontSize: 14, color: T.lime, fontWeight: 700 }}>{vol >= 1000 ? round(vol / 1000) + 'k' : Math.round(vol)}</div>
                   <div className="text-xs" style={{ color: T.faint }}>{prevVol != null && prevVol > 0 ? <span style={{ color: vol >= prevVol ? T.lime : T.orange }}>{vol >= prevVol ? '+' : ''}{Math.round(((vol - prevVol) / prevVol) * 100)}% vs last</span> : `${unit} vol`}</div>
@@ -1460,6 +1470,7 @@ function GoalWizard({ open, onClose, settings, setSettings, seedTdee }) {
       coach: { goalType, rate },
       goalMode: 'coached',
       goals: { protein: String(sugg.protein), carbs: String(sugg.carbs), fat: String(sugg.fat) },
+      goalsAt: new Date().toISOString(), // the member's own choice: newer than any trainer target so far
     }));
     onClose();
   };
@@ -1497,8 +1508,12 @@ function GoalWizard({ open, onClose, settings, setSettings, seedTdee }) {
     </Modal>
   );
 }
-function CoachView({ settings, setSettings, log, workouts, weights, setWeights }) {
+function CoachView({ settings, setSettings, log, workouts, weights, setWeights, targetsInfo, elite, assignments, setAssignments, syncCode, chatLog, setChatLog }) {
   const goals = settings.goals;
+  /* Elite with a linked trainer: whose targets are in force (see resolveTargets).
+     For everyone else trainerTargets is false and the Coach is exactly as before. */
+  const trainerTargets = !!targetsInfo && targetsInfo.source === 'trainer';
+  const eliteLinks = elite && elite.active ? elite.links || [] : [];
   const unit = settings.unit || 'lb';
   const [wizard, setWizard] = useState(false);
   const [range, setRange] = useState(14);
@@ -1579,11 +1594,23 @@ function CoachView({ settings, setSettings, log, workouts, weights, setWeights }
   const prs = useMemo(() => { const m = {}; workouts.forEach((w) => (w.exercises || []).forEach((ex) => { const nm = (ex.name || '').trim(); if (!nm) return; const best = (ex.sets || []).reduce((b, st) => Math.max(b, e1rm(st.weight, st.reps)), 0); if (best > 0) m[nm] = Math.max(m[nm] || 0, best); })); return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 5); }, [workouts]);
   const applyTargets = () => {
     if (!sugg) return;
-    setSettings((s) => ({ ...s, goalMode: 'coached', goals: { protein: String(sugg.protein), carbs: String(sugg.carbs), fat: String(sugg.fat) } }));
+    setSettings((s) => ({ ...s, goalMode: 'coached', goals: { protein: String(sugg.protein), carbs: String(sugg.carbs), fat: String(sugg.fat) }, goalsAt: new Date().toISOString() }));
   };
-  const set = (k, v) => setSettings((s) => ({ ...s, goalMode: 'manual', goals: { ...s.goals, [k]: v } }));
+  /* editing a target is the member overriding: start from what is on screen
+     (the trainer's numbers, if those are in force) and stamp it newest */
+  const set = (k, v) => setSettings((s) => ({ ...s, goalMode: 'manual', goals: { ...(trainerTargets ? goals : s.goals), [k]: v }, goalsAt: new Date().toISOString() }));
+  const followTrainer = () => setSettings((s) => ({ ...s, goalsAt: null }));
+  const dismissAssignment = (id) => setAssignments((as) => as.filter((a) => a.id !== id));
   return (
     <div className="flex flex-col gap-3 fadein">
+      {eliteLinks.length > 0 && (
+        <Suspense fallback={null}>
+          <TrainerCoachCard targetsInfo={targetsInfo} assignments={assignments} links={eliteLinks} onFollowTrainer={followTrainer} onDismiss={dismissAssignment} />
+        </Suspense>
+      )}
+      {elite && elite.active && syncCode && (
+        <Suspense fallback={null}><CoachChat syncCode={syncCode} chatLog={chatLog} setChatLog={setChatLog} /></Suspense>
+      )}
       {/* weigh-in */}
       <Card style={{ borderColor: todayW ? T.border : 'rgba(203,255,58,0.35)' }}>
         <div className="flex items-center justify-between">
@@ -1623,7 +1650,9 @@ function CoachView({ settings, setSettings, log, workouts, weights, setWeights }
           </div>
         )}
         <div className="flex items-center gap-2 mt-3">
-          {sugg && <PrimaryBtn onClick={applyTargets} full>Apply {sugg.kcal.toLocaleString()} kcal targets</PrimaryBtn>}
+          {trainerTargets ? (
+            <div className="flex-1 text-xs" style={{ color: T.lime, fontWeight: 600, lineHeight: 1.5 }}>Following {targetsInfo.trainer.by.name}’s targets. The estimate above is for reference.</div>
+          ) : sugg && <PrimaryBtn onClick={applyTargets} full>Apply {sugg.kcal.toLocaleString()} kcal targets</PrimaryBtn>}
           <button onClick={() => setWizard(true)} className="rounded-xl px-3.5 py-2.5 text-sm shrink-0" style={{ background: T.panel2, border: `1px solid ${T.border}`, color: T.muted, fontWeight: 700 }}>{settings.profile ? 'Edit goal' : 'Set up goal'}</button>
         </div>
       </Card>
@@ -1633,6 +1662,12 @@ function CoachView({ settings, setSettings, log, workouts, weights, setWeights }
           <div className="flex items-center gap-2"><Target size={16} style={{ color: T.lime }} /><Label>Daily macro targets</Label></div>
           <div className="flex items-center gap-1.5"><Flame size={14} style={{ color: T.orange }} /><span style={{ ...mono, fontSize: 13, color: T.text, fontWeight: 600 }}>{goalCals ? Math.round(goalCals) : '—'}</span><span className="text-xs" style={{ color: T.faint }}>kcal</span></div>
         </div>
+        {trainerTargets && (
+          <div className="text-xs mb-2.5" style={{ color: T.lime, fontWeight: 600 }}>
+            Set by {targetsInfo.trainer.by.name} · {new Date(targetsInfo.trainer.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+            <span style={{ color: T.faint, fontWeight: 500 }}> — change a number to use your own</span>
+          </div>
+        )}
         <div className="grid grid-cols-3 gap-2.5">
           {MK.map((k) => <div key={k}><div className="flex items-center gap-1 mb-1"><MIcon k={k} size={12} /><span className="text-xs" style={{ color: T.muted, fontWeight: 600 }}>{MACROS[k].label}</span></div><NumField value={goals[k]} onChange={(v) => set(k, v)} align="center" /></div>)}
         </div>
@@ -2003,7 +2038,7 @@ function InstallCard({ onDone, compact }) {
    What signing up actually gets you, stated honestly in the copy: beta updates,
    and photo scans lifted from 3 a day to 30 (the key in the email is what the
    daily allowance counts against). It is NOT a backup — sync codes are. */
-function EmailPrompt({ onDismiss, onKeyRedeemed, inModal }) {
+function EmailPrompt({ onDismiss, onKeyRedeemed, inModal, accessLine }) {
   const [email, setEmail] = useState('');
   const [key, setKey] = useState('');
   const [state, setState] = useState(''); // '' | 'sending' | 'sent' | 'checking'
@@ -2064,7 +2099,7 @@ function EmailPrompt({ onDismiss, onKeyRedeemed, inModal }) {
         </div>
       )}
       <div className="text-xs mb-3" style={{ color: T.muted, lineHeight: 1.55 }}>
-        Add your email for beta updates, and to lift photo scans from 3 a day to 30. Optional — the app works the same either way, and your food data stays on this device.
+        Add your email for beta updates, and to lift photo scans from 3 a day to 30. Optional — the app works the same either way{accessLine ? <>. {accessLine}</> : ', and your food data stays on this device.'}
       </div>
       <div className="flex gap-2">
         <input value={email} onChange={(e) => setEmail(e.target.value)} type="email" inputMode="email" autoComplete="email" placeholder="you@example.com"
@@ -2255,7 +2290,7 @@ function ReportsModal({ open, onClose, token, localUnknowns }) {
     </Modal>
   );
 }
-function SyncModal({ open, onClose, meta, status, onCreate, onJoin, onSyncNow, onUnlink, onDeleteRemote }) {
+function SyncModal({ open, onClose, meta, status, onCreate, onJoin, onSyncNow, onUnlink, onDeleteRemote, accessLine, eliteOn }) {
   const [joinCode, setJoinCode] = useState('');
   const [joinErr, setJoinErr] = useState('');
   const [joining, setJoining] = useState(false);
@@ -2324,6 +2359,11 @@ function SyncModal({ open, onClose, meta, status, onCreate, onJoin, onSyncNow, o
           <div className="text-xs mb-3" style={{ color: T.faint, lineHeight: 1.55 }}>
             Enter this code (or scan the QR with the other device's camera) in <b style={{ color: T.muted }}>Settings → Device sync → link</b> on your other device. Anyone with the code has the data — keep it private.
           </div>
+          {accessLine && (
+            <div className="text-xs mb-3 rounded-lg px-3 py-2" style={{ color: T.muted, lineHeight: 1.55, background: T.panel2, border: `1px solid ${T.border}` }}>
+              {accessLine} Your trainer never gets this code.
+            </div>
+          )}
           <div className="flex items-center justify-between rounded-xl px-3 py-2.5 mb-2" style={{ background: T.panel2, border: `1px solid ${T.border}` }}>
             <div className="text-xs" style={{ color: status.error ? T.orange : T.muted }}>
               {status.busy ? 'Syncing…' : status.error ? `Sync issue: ${status.error}` : meta.at ? `Synced ${new Date(meta.at).toLocaleTimeString()} · rev ${meta.rev}` : 'Not synced yet'}
@@ -2334,10 +2374,10 @@ function SyncModal({ open, onClose, meta, status, onCreate, onJoin, onSyncNow, o
             <button onClick={() => { onUnlink(); onClose(); }} className="flex-1 rounded-lg py-2 text-xs" style={{ background: T.panel2, border: `1px solid ${T.border}`, color: T.muted, fontWeight: 600 }}>Unlink this device</button>
             <button onClick={() => { if (confirmDel) { onDeleteRemote(); onClose(); } else { setConfirmDel(true); setTimeout(() => setConfirmDel(false), 3500); } }}
               className="flex-1 rounded-lg py-2 text-xs" style={{ background: 'transparent', border: '1px solid rgba(255,107,107,0.4)', color: '#ff8a8a', fontWeight: 600 }}>
-              {confirmDel ? 'Tap again — deletes server copy' : 'Delete synced copy'}
+              {confirmDel ? (eliteOn ? 'Tap again — also ends Elite & trainer links' : 'Tap again — deletes server copy') : 'Delete synced copy'}
             </button>
           </div>
-          <div className="text-xs mt-2" style={{ color: T.faint }}>Unlinking or deleting never touches the data already on each device.</div>
+          <div className="text-xs mt-2" style={{ color: T.faint }}>Unlinking or deleting never touches the data already on each device.{eliteOn ? ' Deleting the synced copy also switches Elite off for this code and removes every trainer link.' : ''}</div>
         </>
       )}
     </Modal>
@@ -2374,7 +2414,7 @@ function FeedbackModal({ open, onClose }) {
     </Modal>
   );
 }
-function SettingsModal({ open, onClose, onManageLibrary, onManageRecipes, onManageSchedule, onManageSync, syncLinked, onSendFeedback, onViewReports, hasAdmin, onExport, onImport, onCopyList, onClearAll, onAddStarterPack, onGetUpdates, foodCount, recipeCount, logCount }) {
+function SettingsModal({ open, onClose, onManageLibrary, onManageRecipes, onManageSchedule, onManageSync, syncLinked, onSendFeedback, onViewReports, hasAdmin, onExport, onImport, onCopyList, onClearAll, onAddStarterPack, onGetUpdates, foodCount, recipeCount, logCount, onElite, eliteSub, onTrainer, trainerSub, accessLine }) {
   const [confirm, setConfirm] = useState(false);
   const [copied, setCopied] = useState(false);
   const fileRef = useRef(null);
@@ -2393,6 +2433,8 @@ function SettingsModal({ open, onClose, onManageLibrary, onManageRecipes, onMana
         <Row icon={<ChefHat size={18} />} label="Recipes" sub={`${recipeCount} recipe${recipeCount === 1 ? '' : 's'}`} onClick={onManageRecipes} right={<ChevronRight size={16} style={{ color: T.faint }} />} />
         <Row icon={<Bell size={18} />} label="Meals & reminders" sub="Meal count, times, notifications, daily extras" onClick={onManageSchedule} right={<ChevronRight size={16} style={{ color: T.faint }} />} />
         <Row icon={<RefreshCw size={18} />} label="Device sync" sub={syncLinked ? 'Linked — phone & desktop share one history' : 'Local only — link your other devices'} onClick={onManageSync} right={<ChevronRight size={16} style={{ color: T.faint }} />} />
+        {onElite && <Row icon={<Crown size={18} />} label="Elite" sub={eliteSub} onClick={onElite} right={<ChevronRight size={16} style={{ color: T.faint }} />} />}
+        {onTrainer && <Row icon={<Users size={18} />} label="I'm a personal trainer" sub={trainerSub} onClick={onTrainer} right={<ChevronRight size={16} style={{ color: T.faint }} />} />}
         {onGetUpdates && <Row icon={<Bell size={18} />} label="Updates & photo scans" sub="Add your email for beta news and 30 photo scans a day" onClick={onGetUpdates} right={<ChevronRight size={16} style={{ color: T.faint }} />} />}
         <Row icon={<MessageSquare size={18} />} label="Send feedback" sub="Bugs, walls, wishes — straight to the builder" onClick={onSendFeedback} right={<ChevronRight size={16} style={{ color: T.faint }} />} />
         {hasAdmin && <Row icon={<ScanLine size={18} />} label="Unknown-food reports" sub="Developer — barcodes the app had no knowledge of" onClick={onViewReports} right={<ChevronRight size={16} style={{ color: T.faint }} />} />}
@@ -2404,12 +2446,13 @@ function SettingsModal({ open, onClose, onManageLibrary, onManageRecipes, onMana
         <Row icon={<Trash2 size={18} />} danger label={confirm ? 'Tap again to confirm — this erases everything' : 'Clear all data'} sub={`${logCount} log entries + plans, workouts, weights, foods`} onClick={() => { if (confirm) { onClearAll(); onClose(); } else { setConfirm(true); setTimeout(() => setConfirm(false), 3500); } }} />
       </div>
       <div className="flex items-center gap-1.5 mt-4 justify-center"><span style={{ width: 7, height: 7, borderRadius: 999, background: storageAvailable ? T.lime : T.orange }} /><span className="text-xs" style={{ color: T.faint }}>{storageAvailable ? 'Data auto-saves on this device' : 'Storage unavailable — session only'}</span></div>
+      {accessLine && <div className="text-xs mt-1.5 text-center" style={{ color: T.faint, lineHeight: 1.5 }}>{accessLine}</div>}
     </Modal>
   );
 }
 
 /* ---------------- FIRST RUN ---------------- */
-function OnboardingModal({ open, onDone, settings, setSettings, onAddStarterPack, onCreateSync, syncCode }) {
+function OnboardingModal({ open, onDone, settings, setSettings, onAddStarterPack, onCreateSync, syncCode, accessLine }) {
   const [step, setStep] = useState(0);
   const [mode, setMode] = useState('calc'); // calc | manual
   const unit = settings.unit || 'lb';
@@ -2433,12 +2476,13 @@ function OnboardingModal({ open, onDone, settings, setSettings, onAddStarterPack
       coach: { goalType, rate },
       goalMode: 'coached',
       goals: { protein: String(sugg.protein), carbs: String(sugg.carbs), fat: String(sugg.fat) },
+      goalsAt: new Date().toISOString(),
     }));
     setStep(2);
   };
   const applyManual = () => {
     if (!manualOk) return;
-    setSettings((s) => ({ ...s, goalMode: 'manual', goals: { protein: String(num(p)), carbs: String(num(c)), fat: String(num(f)) } }));
+    setSettings((s) => ({ ...s, goalMode: 'manual', goals: { protein: String(num(p)), carbs: String(num(c)), fat: String(num(f)) }, goalsAt: new Date().toISOString() }));
     setStep(2);
   };
   const Dots = () => (
@@ -2461,7 +2505,7 @@ function OnboardingModal({ open, onDone, settings, setSettings, onAddStarterPack
           </div>
           <InstallCard compact />
           <div className="rounded-xl p-3 mb-4" style={{ background: T.bg, border: `1px dashed ${T.borderHi}` }}>
-            <div className="text-xs" style={{ color: T.muted, lineHeight: 1.55 }}>Two minutes of setup and the whole thing works. Everything lives on this device — no account, no password.</div>
+            <div className="text-xs" style={{ color: T.muted, lineHeight: 1.55 }}>Two minutes of setup and the whole thing works. {accessLine ? <>No account, no password. {accessLine}</> : 'Everything lives on this device — no account, no password.'}</div>
           </div>
           <PrimaryBtn onClick={() => setStep(1)} full>Set it up <ArrowRight size={15} /></PrimaryBtn>
           <Dots />
@@ -2544,7 +2588,7 @@ function OnboardingModal({ open, onDone, settings, setSettings, onAddStarterPack
       {step === 3 && (
         <>
           <div className="text-sm mb-3" style={{ color: T.muted, lineHeight: 1.6 }}>
-            Your log lives on this device only. Create a <b style={{ color: T.text }}>sync code</b> and your phone and computer share one history — it's also your backup if this device ever gets wiped.
+            {accessLine ? `${accessLine} ` : 'Your log lives on this device only. '}Create a <b style={{ color: T.text }}>sync code</b> and your phone and computer share one history — it's also your backup if this device ever gets wiped.
           </div>
           {syncCode ? (
             <div className="rounded-xl p-3.5 mb-3 text-center" style={{ background: T.bg, border: `1px solid ${T.borderHi}` }}>
@@ -2596,7 +2640,16 @@ export default function App() {
   const [seedVersion, setSeedVersion, svL] = usePersistentState('mf2_seedVersion', 0);
   const [onboarded, setOnboarded, obL] = usePersistentState('mf2_onboarded', false);
   const [invited, setInvited, ivL] = usePersistentState('mf2_invited', false);
-  const ready = sL && fL && rL && lL && pL && gL && paL && waL && uL && wL && roL && weL && mL && syL && sdL && svL && obL && ivL;
+  /* Elite (7 Dec 2026). assignments syncs like any other store. The rest stay
+     on this device: the last Elite status the server gave for this sync code,
+     a trainer account's private key, and the coach chat history. */
+  const [assignments, setAssignments, asL] = usePersistentState('mf2_assignments', []);
+  const [eliteState, setEliteState, elL] = usePersistentState('mf2_elite', null); // {code, active, since, until, links, at}
+  const [trainerAcct, setTrainerAcct] = usePersistentState('mf2_trainer', null); // {key, id, name, code}
+  const [chatLog, setChatLog] = usePersistentState('mf2_chat', []);
+  const ready = sL && fL && rL && lL && pL && gL && paL && waL && uL && wL && roL && weL && mL && syL && sdL && svL && obL && ivL && asL && elL;
+  const [eliteOpen, setEliteOpen] = useState(false);
+  const [trainerOpen, setTrainerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [recipesOpen, setRecipesOpen] = useState(false);
@@ -2612,6 +2665,17 @@ export default function App() {
   const [emailPromptState, setEmailPromptState] = useState(() => { try { return localStorage.getItem('mf2_emailprompt') || ''; } catch { return ''; } });
   const [emailOpen, setEmailOpen] = useState(false);
   const meals = mealsOf(settings);
+  /* Elite status only counts for the sync code it was read for. */
+  const elite = eliteState && syncMeta?.code && eliteState.code === syncMeta.code ? eliteState : null;
+  const eliteLinks = elite && elite.active ? elite.links || [] : [];
+  const linkedTrainerIds = useMemo(() => eliteLinks.map((l) => l.trainer.id), [elite]);
+  /* Whose daily targets are in force. Only an Elite member with a linked
+     trainer can get anything but their own; for everyone else effSettings is
+     the very same object as settings, so every screen behaves as before. */
+  const targetsInfo = useMemo(() => resolveTargets({ settings, assignments, eliteActive: !!elite?.active, linkedTrainerIds }), [settings, assignments, elite, linkedTrainerIds]);
+  const effSettings = useMemo(() => (targetsInfo.source === 'trainer' ? { ...settings, goals: targetsInfo.goals } : settings), [settings, targetsInfo]);
+  /* the one sentence every privacy line uses while a trainer is linked */
+  const accessLine = describeAccess(eliteLinks);
   /* schedules saved by earlier builds used ids the log never referenced */
   useEffect(() => {
     if (!ready) return;
@@ -2697,7 +2761,7 @@ export default function App() {
           });
         } catch { try { new Notification(title, { body }); } catch {} }
       };
-      const goals = settings.goals;
+      const goals = effSettings.goals;
       const goalCals = calsFrom(goals.protein, goals.carbs, goals.fat);
       const eaten = entryMacros(log.filter((e) => e.date === today));
       const left = Math.max(0, Math.round(goalCals - calsFrom(eaten.protein, eaten.carbs, eaten.fat)));
@@ -2719,7 +2783,7 @@ export default function App() {
     tick();
     const iv = setInterval(tick, 30000);
     return () => clearInterval(iv);
-  }, [ready, settings.remind, settings.shopping, settings.goals, meals, log, groceries]);
+  }, [ready, settings.remind, settings.shopping, effSettings.goals, meals, log, groceries]);
   /* one-time v1 → v2 migration */
   useEffect(() => {
     if (!ready || migrated || !storageAvailable) return;
@@ -2749,6 +2813,7 @@ export default function App() {
     if (n.workouts) setWorkouts(n.workouts);
     if (n.routines) setRoutines(n.routines);
     if (n.weights) setWeights(n.weights);
+    if (n.assignments) setAssignments(n.assignments);
   };
   const importFile = (file) => {
     const reader = new FileReader();
@@ -2837,12 +2902,12 @@ export default function App() {
     fetch('/api/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name: name || '', ts: Date.now() }) }).catch(() => {});
   };
   /* ---------- device sync (sync-code, no accounts) ---------- */
-  const syncPayload = useMemo(() => ({ settings, foods, recipes, log, plan, groceries, pantry, water, workouts, routines, weights }),
-    [settings, foods, recipes, log, plan, groceries, pantry, water, workouts, routines, weights]);
+  const syncPayload = useMemo(() => ({ settings, foods, recipes, log, plan, groceries, pantry, water, workouts, routines, weights, assignments }),
+    [settings, foods, recipes, log, plan, groceries, pantry, water, workouts, routines, weights, assignments]);
   const applyPayload = (d) => {
     if (!d) return;
     if (d.settings) setSettings({ ...DEFAULT_SETTINGS, ...d.settings });
-    const setters = { foods: setFoods, recipes: setRecipes, log: setLog, plan: setPlan, groceries: setGroceries, pantry: setPantry, water: setWater, workouts: setWorkouts, routines: setRoutines, weights: setWeights };
+    const setters = { foods: setFoods, recipes: setRecipes, log: setLog, plan: setPlan, groceries: setGroceries, pantry: setPantry, water: setWater, workouts: setWorkouts, routines: setRoutines, weights: setWeights, assignments: setAssignments };
     SYNC_STORES.forEach((s) => { if (Array.isArray(d[s])) setters[s](d[s]); });
   };
   const syncRef = useRef({});
@@ -2857,11 +2922,13 @@ export default function App() {
       let rev = meta.rev || 0;
       let base = meta.base || {};
       let current = payload;
-      const res = await fetch(`/api/sync?code=${encodeURIComponent(meta.code)}&sinceRev=${rev}`);
+      // a snapshot from before a store existed pulls the whole copy once (see planPull)
+      const pull = planPull(base, rev);
+      const res = await fetch(`/api/sync?code=${encodeURIComponent(meta.code)}&sinceRev=${pull.sinceRev}`);
       if (!res.ok) throw new Error(`sync server ${res.status}`);
       const remote = await res.json();
       if (remote.rev === 0 && rev > 0) throw new Error('synced copy was deleted on the server');
-      if (!remote.unchanged && remote.rev > rev && remote.data) {
+      if (shouldMerge(remote, rev, pull.full)) {
         const merged = threeWayMerge(base, current, remote.data);
         applyPayload(merged);
         current = merged; rev = remote.rev; base = remote.data;
@@ -2895,8 +2962,9 @@ export default function App() {
     const t = setTimeout(doSync, 4000);
     return () => clearTimeout(t);
   }, [syncPayload, ready, syncMeta?.code]);
-  const syncCreate = () => {
-    const code = makeSyncCode();
+  const syncCreate = (given) => {
+    // Elite passes the code it was just redeemed against; buttons pass a click event
+    const code = typeof given === 'string' && normSyncCode(given) === given ? given : makeSyncCode();
     setSyncMeta({ code, rev: 0, base: {}, at: 0 });
     setTimeout(doSync, 100);
     return code;
@@ -2921,13 +2989,34 @@ export default function App() {
   const syncDeleteRemote = async () => {
     const meta = syncRef.current.meta;
     if (!meta?.code) return;
+    const hadElite = !!(elite && (elite.active || (elite.links || []).length));
     try { await fetch('/api/sync', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: meta.code }) }); } catch {}
     syncUnlink();
-    setNotice('Synced copy deleted — data stays on each device.');
+    setEliteState(null);
+    setNotice(hadElite ? 'Synced copy deleted, Elite and trainer links ended — data stays on each device.' : 'Synced copy deleted — data stays on each device.');
   };
+  /* Elite status comes from the server for this device's sync code. Asked for
+     when the Elite screen opens, and on load only by a device that was already
+     Elite or linked — someone who never used Elite never makes this call. */
+  const refreshElite = async (given) => {
+    const code = (typeof given === 'string' && given) || syncRef.current.meta?.code;
+    if (!code) return null;
+    try {
+      const r = await fetch('/api/elite', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'member.status', code }) });
+      if (!r.ok) return null;
+      const d = await r.json();
+      const next = { code, active: !!d.elite?.active, since: d.elite?.since || null, until: d.elite?.until || null, links: Array.isArray(d.links) ? d.links : [], at: Date.now() };
+      setEliteState(next);
+      return next;
+    } catch { return null; }
+  };
+  useEffect(() => {
+    if (!ready || !syncMeta?.code || !elite) return;
+    if (elite.active || (elite.links || []).length || elite.since) refreshElite();
+  }, [ready, syncMeta?.code]);
   const exportData = () => {
     try {
-      const blob = new Blob([JSON.stringify({ app: 'MacroForge', version: 3, exportedAt: new Date().toISOString(), settings, foods, recipes, log, plan, groceries, pantry, water, workouts, routines, weights }, null, 2)], { type: 'application/json' });
+      const blob = new Blob([JSON.stringify({ app: 'MacroForge', version: 3, exportedAt: new Date().toISOString(), settings, foods, recipes, log, plan, groceries, pantry, water, workouts, routines, weights, assignments }, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a'); a.href = url; a.download = `macroforge-${todayISO()}.json`; document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -2940,6 +3029,7 @@ export default function App() {
   const clearAll = () => {
     setSettings(DEFAULT_SETTINGS); setFoods([]); setRecipes([]); setLog([]); setPlan([]); setGroceries([]);
     setPantry([]); setWater([]); setUnknownScans([]); setWorkouts([]); setRoutines([]); setWeights([]);
+    setAssignments([]); setChatLog([]);
     setSeedState(''); setSeedVersion(0); setOnboarded(false); // a true fresh start, onboarding included
   };
   const tabs = [
@@ -3040,16 +3130,18 @@ export default function App() {
           {!invited && log.length > 0 && !emailPromptState && (
             <EmailPrompt
               onDismiss={() => { setEmailPromptState('dismissed'); try { localStorage.setItem('mf2_emailprompt', 'dismissed'); } catch {} }}
-              onKeyRedeemed={() => setInvited(true)} />
+              onKeyRedeemed={() => setInvited(true)} accessLine={accessLine} />
           )}
-          <TodayView settings={settings} setSettings={setSettings} log={log} setLog={setLog} foods={foods} recipes={recipes} ensureFood={ensureFood} plan={plan} streak={streak} water={water} setWater={setWater} onConsume={takeStock} onRestore={giveStock} />
+          <TodayView settings={effSettings} setSettings={setSettings} log={log} setLog={setLog} foods={foods} recipes={recipes} ensureFood={ensureFood} plan={plan} streak={streak} water={water} setWater={setWater} onConsume={takeStock} onRestore={giveStock} />
           </>
         ) : tab === 'plan' ? (
-          <PlanView settings={settings} setSettings={setSettings} plan={plan} setPlan={setPlan} groceries={groceries} setGroceries={setGroceries} pantry={pantry} setPantry={setPantry} foods={foods} recipes={recipes} ensureFood={ensureFood} log={log} meals={meals} onUnknownScan={recordUnknownScan} />
+          <PlanView settings={effSettings} setSettings={setSettings} plan={plan} setPlan={setPlan} groceries={groceries} setGroceries={setGroceries} pantry={pantry} setPantry={setPantry} foods={foods} recipes={recipes} ensureFood={ensureFood} log={log} meals={meals} onUnknownScan={recordUnknownScan} />
         ) : tab === 'train' ? (
           <TrainView workouts={workouts} setWorkouts={setWorkouts} routines={routines} setRoutines={setRoutines} unit={unit} setUnit={setUnit} />
         ) : (
-          <CoachView settings={settings} setSettings={setSettings} log={log} workouts={workouts} weights={weights} setWeights={setWeights} />
+          <CoachView settings={effSettings} setSettings={setSettings} log={log} workouts={workouts} weights={weights} setWeights={setWeights}
+            targetsInfo={targetsInfo} elite={elite} assignments={assignments} setAssignments={setAssignments}
+            syncCode={syncMeta?.code || ''} chatLog={chatLog} setChatLog={setChatLog} />
         )}
         </div>
       </div>
@@ -3063,20 +3155,37 @@ export default function App() {
         onViewReports={() => { setSettingsOpen(false); setReportsOpen(true); }} hasAdmin={!!adminToken}
         onExport={exportData} onImport={importFile} onCopyList={copyList} onClearAll={clearAll}
         onAddStarterPack={() => { setSettingsOpen(false); addStarterPack(); }}
-        foodCount={foods.length} recipeCount={recipes.length} logCount={log.length} />
+        foodCount={foods.length} recipeCount={recipes.length} logCount={log.length}
+        onElite={() => { setSettingsOpen(false); setEliteOpen(true); }}
+        eliteSub={elite?.active ? (eliteLinks.length ? `On — linked to ${eliteLinks.map((l) => l.trainer.name).join(' & ')}` : 'On — link your trainer') : elite?.since ? 'Paused' : 'Have an Elite code? Enter it here'}
+        onTrainer={() => { setSettingsOpen(false); setTrainerOpen(true); }}
+        trainerSub={trainerAcct ? `${trainerAcct.name} · ${trainerAcct.code}` : 'Free trainer account — work with your clients'}
+        accessLine={accessLine} />
       <LibraryModal open={libraryOpen} onClose={() => setLibraryOpen(false)} foods={foods} addFood={addFood} updFood={updFood} delFood={delFood} onAddStarterPack={addStarterPack} />
       <RecipesModal open={recipesOpen} onClose={() => setRecipesOpen(false)} recipes={recipes} setRecipes={setRecipes} foods={foods} onAddStarterPack={addStarterPack} />
       <MealScheduleModal open={scheduleOpen} onClose={() => setScheduleOpen(false)} settings={settings} setSettings={setSettings} />
       <ReportsModal open={reportsOpen} onClose={() => setReportsOpen(false)} token={adminToken} localUnknowns={unknownScans} />
       <SyncModal open={syncOpen} onClose={() => setSyncOpen(false)} meta={syncMeta} status={syncStatus}
-        onCreate={syncCreate} onJoin={syncJoin} onSyncNow={doSync} onUnlink={syncUnlink} onDeleteRemote={syncDeleteRemote} />
+        onCreate={syncCreate} onJoin={syncJoin} onSyncNow={doSync} onUnlink={syncUnlink} onDeleteRemote={syncDeleteRemote}
+        accessLine={accessLine} eliteOn={!!(elite && (elite.active || elite.since || (elite.links || []).length))} />
       <FeedbackModal open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
       <Modal open={emailOpen} onClose={() => setEmailOpen(false)} title="Updates & photo scans" icon={<Bell size={16} style={{ color: T.lime }} />}>
-        <EmailPrompt inModal onDismiss={() => setEmailOpen(false)} onKeyRedeemed={() => { setInvited(true); setEmailOpen(false); }} />
+        <EmailPrompt inModal onDismiss={() => setEmailOpen(false)} onKeyRedeemed={() => { setInvited(true); setEmailOpen(false); }} accessLine={accessLine} />
       </Modal>
       <OnboardingModal open={onboardOpen} onDone={() => { setOnboardOpen(false); setOnboarded(true); if (!seedState) setSeedState('dismissed'); }}
         settings={settings} setSettings={setSettings} onAddStarterPack={addStarterPack}
-        onCreateSync={syncCreate} syncCode={syncMeta?.code || ''} />
+        onCreateSync={syncCreate} syncCode={syncMeta?.code || ''} accessLine={accessLine} />
+      {eliteOpen && (
+        <Suspense fallback={null}>
+          <EliteModal open={eliteOpen} onClose={() => setEliteOpen(false)} syncCode={syncMeta?.code || ''} onCreateSync={syncCreate}
+            elite={elite} onRefresh={refreshElite} />
+        </Suspense>
+      )}
+      {trainerOpen && (
+        <Suspense fallback={null}>
+          <TrainerModal open={trainerOpen} onClose={() => setTrainerOpen(false)} acct={trainerAcct} setAcct={setTrainerAcct} />
+        </Suspense>
+      )}
     </div>
   );
 }

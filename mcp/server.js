@@ -1,20 +1,21 @@
 #!/usr/bin/env node
-/* MacroForge MCP server — read-only, stdio, no assistant hard-coded.
+/* MacroForge MCP server — stdio, no assistant hard-coded.
  *
- * Reads one sync code's snapshot through the endpoint the app already uses
- * (GET /api/sync) and exposes it as MCP tools, so whichever assistant the user
- * runs can answer questions about their own targets, intake, weight trend,
- * training and plan.
+ * Connects with an assistant key the member made in the app (Elite: Settings →
+ * Elite → AI assistants). The key reaches one member through a link they
+ * approved, only what they ticked, and stops the moment they remove it. Reads
+ * come from the scoped summary MacroForge's server builds for that link
+ * (POST /api/elite agent.summary); writes exist only for what the member
+ * allowed, and the server checks every one.
  *
- * Opt-in by construction: a MacroForge user who has never created a sync code
- * has nothing on the server, so this program has nothing to read and says so.
- * Turning sync off in the app turns this off with it.
+ * Opt-in by construction: without a key the member made, there is nothing
+ * this program can read, and it says so.
  */
 import './lib/require-node.js'; // must stay first: it guards the imports below
 import process from 'node:process';
 import { loadConfig } from './lib/config.js';
-import { createSyncClient } from './lib/client.js';
-import { TOOLS, callTool, todayISO } from './lib/tools.js';
+import { createAgentClient } from './lib/client.js';
+import { TOOLS, toolsFor, callTool, todayISO } from './lib/tools.js';
 import { createSession, serveStdio } from './lib/protocol.js';
 import { redact, redactError } from './lib/redact.js';
 
@@ -47,39 +48,47 @@ process.on('uncaughtException', fatal('uncaught exception'));
 process.on('unhandledRejection', fatal('unhandled rejection'));
 
 const INSTRUCTIONS = [
-  'MacroForge is a macro, meal-planning and training app. These tools read one user\'s synced data, read-only.',
+  'MacroForge is a macro, meal-planning and training app. These tools reach one member\'s data through a key they made',
+  'for this assistant, limited to what they ticked when they made it.',
   '',
-  'Start with macroforge_status if anything comes back empty — it reports whether sync is on and what data exists.',
-  'macroforge_targets gives the user\'s daily macro targets; macroforge_daily_intake measures a day against them.',
-  'macroforge_weight_and_tdee, macroforge_training_log, macroforge_adherence, macroforge_meal_plan and',
-  'macroforge_grocery_list cover the rest.',
+  'Start with macroforge_status: it says what the member shared, what this assistant may change, and the dates covered.',
+  'macroforge_targets gives the daily macro targets; macroforge_daily_intake measures a day against them (daily totals —',
+  'the foods logged are never shared). macroforge_weight_and_tdee, macroforge_training_log, macroforge_adherence,',
+  'macroforge_meal_plan and macroforge_grocery_list cover the rest. A tool for something the member did not share says so.',
   '',
   'Two things to respect when reporting these numbers:',
   '- The tools return "available: false" with the inputs that fell short instead of estimating. Say the app cannot',
   '  compute it yet; do not fill the gap with a number of your own.',
-  '- Dates default to this machine\'s local date. If the user logs food in another timezone, pass an explicit date.',
+  '- Dates default to this machine\'s local date. If the member logs food in another timezone, pass an explicit date.',
   '',
-  'There is no write path. To log food, change targets or delete the synced copy, the user does it in the app.',
+  'Changes: only the ones the member allowed are offered as tools, each is labelled in the app as made by this assistant,',
+  'and you should make one only when the member asks. There is no way to log food, delete data or change permissions.',
 ].join('\n');
 
 async function main() {
   const config = loadConfig();
   if (!config.ok) logLine(`not configured: ${config.reason}`);
-  else logLine(`reading ${config.baseUrl}/api/sync (sync code configured; not logged)`);
+  else logLine(`talking to ${config.baseUrl}/api/elite (assistant key configured; not logged)`);
 
   const client = config.ok
-    ? createSyncClient({ baseUrl: config.baseUrl, code: config.code, timeoutMs: config.timeoutMs, cacheTtlMs: config.cacheTtlMs })
+    ? createAgentClient({ baseUrl: config.baseUrl, key: config.key, timeoutMs: config.timeoutMs, cacheTtlMs: config.cacheTtlMs, today: todayISO })
     : null;
 
   const session = createSession({
     serverInfo: { name: NAME, version: VERSION },
     instructions: INSTRUCTIONS,
-    tools: TOOLS,
+    /* the write tools exist only for what the member allowed; if the summary
+       cannot be read, only the reads are listed (each reports the failure) */
+    async tools() {
+      if (!config.ok) return toolsFor([]);
+      try { return toolsFor(((await client.read()).assistant || {}).scopes); } catch { return toolsFor([]); }
+    },
     log: logLine,
     async callTool(name, args) {
       if (!config.ok) return { inputError: redact(config.message) };
-      const snapshot = await client.read();
-      return callTool(name, args, { snapshot, config, today: todayISO() });
+      if (!TOOLS.some((t) => t.name === name)) return { unknown: true };
+      const view = await client.read();
+      return callTool(name, args, { ...view, config, today: todayISO(), write: (action, payload) => client.write(action, payload) });
     },
   });
 

@@ -1,9 +1,17 @@
-/* The sync code is the whole credential — there is no password behind it. Any
-   string this server hands to a client (or writes to stderr) goes through here
-   first, because the two places a code leaks are a URL in a fetch error and an
-   error message that echoes its input. Over-redacting is the safe failure, so
-   the pattern is deliberately broad: a date range like 2026-0101-2026-0101
-   would be scrubbed too, and that costs nothing. */
+/* The assistant key is this server's whole credential, and a sync code is a
+   whole account: neither may reach a client or stderr. Any string this server
+   hands out goes through here first, because the places a secret leaks are a
+   request in a fetch error and an error message that echoes its input.
+   Over-redacting is the safe failure, so the patterns are deliberately broad:
+   a date range like 2026-0101-2026-0101 would be scrubbed too, and that costs
+   nothing. */
+
+/* An assistant key, AK- and seven groups of four, typed any which way. Scrubbed
+   before the sync-code pattern, which would otherwise take a 16-character
+   bite out of its middle and leave the rest. */
+const AGENT_KEY_RE = /\bAK[-_ ]?(?:[A-Z0-9]{4}[-_ ]?){6}[A-Z0-9]{4}\b/gi;
+/* `"key":"…"` in a request body that ends up quoted somewhere. */
+const JSON_KEY_RE = /("key"\s*:\s*")(?!\[redacted\])[^"]*/gi;
 
 /* `?code=` / `&code=` in any URL, including the one the fetch error carries.
    The lookahead makes this idempotent: strings pass through here more than
@@ -29,7 +37,11 @@ export function redactError(err) {
   return scrub(`${text}${cause}`).replace(/\s+/g, ' ').trim();
 }
 
-const scrub = (s) => s.replace(QUERY_RE, '$1[redacted]').replace(CODE_RE, '[redacted-sync-code]');
+const scrub = (s) => s
+  .replace(AGENT_KEY_RE, '[redacted-assistant-key]')
+  .replace(JSON_KEY_RE, '$1[redacted]')
+  .replace(QUERY_RE, '$1[redacted]')
+  .replace(CODE_RE, '[redacted-sync-code]');
 
 function stringify(v) {
   if (v == null) return String(v);

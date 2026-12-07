@@ -1,37 +1,46 @@
-/* Configuration is two environment variables and one rule: health data never
-   leaves the machine over plaintext. Nothing here is written to disk, and no
-   failure message ever contains the code itself. */
-import { syncLib } from './app.js';
+/* Configuration is one key, one origin and one rule: health data never leaves
+   the machine over plaintext. Nothing here is written to disk, and no failure
+   message ever contains the key itself.
+
+   The key is an assistant key the member made in the app (Settings → Elite →
+   AI assistants → Connect an AI assistant). It names exactly one link the
+   member approved, reaches only what they ticked, and stops working the
+   moment they remove it. It is never the sync code: a sync code is the whole
+   account, readable and writable, and cannot be withdrawn without moving
+   every device to a new one. */
+import { eliteLib } from './app.js';
 
 export const DEFAULT_BASE_URL = 'https://macroforge.club';
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 
 /**
- * @returns {{ok: true, code: string, baseUrl: string, timeoutMs: number, cacheTtlMs: number}}
+ * @returns {{ok: true, key: string, baseUrl: string, timeoutMs: number, cacheTtlMs: number}}
  *        | {ok: false, reason: string, message: string}
  */
 export function loadConfig(env = process.env) {
-  const raw = env.MACROFORGE_SYNC_CODE;
+  const raw = env.MACROFORGE_AGENT_KEY;
   if (!raw || !String(raw).trim()) {
     return {
       ok: false,
-      reason: 'no-sync-code',
+      reason: env.MACROFORGE_SYNC_CODE ? 'sync-code-retired' : 'no-agent-key',
       message:
-        'No sync code configured. MacroForge keeps everything on-device until you turn sync on, so there is ' +
-        'nothing for this server to read yet. In the app: Settings → Device sync → create a sync code, then set ' +
-        'MACROFORGE_SYNC_CODE to it in this server\'s MCP configuration.',
+        (env.MACROFORGE_SYNC_CODE
+          ? 'This server no longer reads by sync code — a sync code is your whole account, so it is not given to an assistant. Remove MACROFORGE_SYNC_CODE from this server\'s configuration. '
+          : 'No assistant key configured. ') +
+        'In MacroForge (Elite): Settings → Elite → AI assistants → Connect an AI assistant. Name it, tick what it may see ' +
+        'and do, and put the key it shows you in MACROFORGE_AGENT_KEY in this server\'s MCP configuration.',
     };
   }
 
-  const code = syncLib.normSyncCode(String(raw));
-  if (!code) {
+  const key = eliteLib.normAgentKey(String(raw));
+  if (!key) {
     return {
       ok: false,
-      reason: 'bad-sync-code',
+      reason: 'bad-agent-key',
       message:
-        'MACROFORGE_SYNC_CODE is not a valid sync code. It is 16 characters in four groups, like ' +
-        'ABCD-EFGH-JKMN-PQRS. Copy it from Settings → Device sync in the app. (The value you set is not ' +
-        'repeated here on purpose — it is a credential.)',
+        'MACROFORGE_AGENT_KEY is not a valid assistant key. It starts AK- and has seven groups of four characters. ' +
+        'Copy it from the app when you connect the assistant; it is shown once. (The value you set is not repeated here ' +
+        'on purpose — it is a credential.)',
     };
   }
 
@@ -59,7 +68,7 @@ export function loadConfig(env = process.env) {
 
   return {
     ok: true,
-    code,
+    key,
     baseUrl: url.origin + url.pathname.replace(/\/+$/, ''),
     timeoutMs: positive(env.MACROFORGE_TIMEOUT_MS, 10_000),
     cacheTtlMs: positive(env.MACROFORGE_CACHE_TTL_MS, 30_000),

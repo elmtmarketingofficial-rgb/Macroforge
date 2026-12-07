@@ -1,38 +1,36 @@
-/* Reads the user's synced snapshot through the endpoint the app already uses
-   (api/sync.js GET). No second sync path, no second store, and nothing is
-   written back — v1 is read-only, so this client only ever issues GET.
+/* Talks to MacroForge's Elite endpoint (POST /api/elite) with the assistant
+   key the member made. Reads are `agent.summary`: the scoped summary the
+   server builds, never the raw synced copy. Writes are `agent.<action>`, and
+   the server allows each only if the member ticked that permission.
 
-   The snapshot is held in memory for cacheTtlMs and then revalidated with
-   `sinceRev`, which the endpoint answers with `{rev, unchanged:true}` and no
-   body. That keeps a chatty assistant from re-downloading a megabyte of food
-   log every question, and keeps the data off disk entirely — there is no cache
-   file to delete. */
+   The summary is held in memory for cacheTtlMs, so a chatty assistant does
+   not spend the member's daily read allowance on every question, and it is
+   never written to disk — there is no cache file to delete. A write drops it,
+   so the next read shows the change. */
 import { redactError } from './redact.js';
 
-export class SyncError extends Error {
+export class AgentError extends Error {
   constructor(message, { status = null, kind = 'network' } = {}) {
     super(message);
-    this.name = 'SyncError';
+    this.name = 'AgentError';
     this.status = status;
     this.kind = kind;
   }
 }
 
-export function createSyncClient({ baseUrl, code, timeoutMs = 10_000, cacheTtlMs = 30_000, fetchImpl, now = Date.now }) {
+/** The member's view of what this assistant may do, kept short for the model. */
+const MESSAGES = {
+  401: ['bad-key', 'MacroForge does not recognise this assistant key. The member may have removed this assistant in the app (Settings → Elite → AI assistants); a new key is needed.'],
+  429: ['limit', null],
+  503: ['unconfigured', 'MacroForge\'s server is not available right now.'],
+};
+
+export function createAgentClient({ baseUrl, key, timeoutMs = 10_000, cacheTtlMs = 30_000, days = 60, fetchImpl, now = Date.now, today }) {
   const doFetch = fetchImpl || globalThis.fetch;
-  let cache = null; // { rev, data, at }
+  let cache = null; // { body, at }
   let inFlight = null;
 
-  /* One definition of "there is nothing usable here", used by every return
-     path. Deriving it from `rev` on one path and from `data` on another is how
-     the same snapshot came back empty once and then as a set of zeros — which
-     an assistant reads as "you ate nothing today" rather than "the read
-     failed". `api/sync.js:30-36` can genuinely return rev > 0 with data null
-     when the blob is missing or fails to parse. */
-  const snapshot = (rev, data, at, cached) => ({ rev, data, empty: data == null, fetchedAt: at, cached });
-
-  async function get(sinceRev) {
-    const url = `${baseUrl}/api/sync?code=${encodeURIComponent(code)}&sinceRev=${sinceRev}`;
+  async function post(payload) {
     const ctrl = new AbortController();
     /* The deadline covers the body, not just the headers. Clearing it once
        headers arrive leaves a stalled body hanging a tool call forever, with
@@ -40,79 +38,87 @@ export function createSyncClient({ baseUrl, code, timeoutMs = 10_000, cacheTtlMs
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     const abortError = (err) => {
       const aborted = err && (err.name === 'AbortError' || err.name === 'TimeoutError');
-      return new SyncError(
-        aborted
-          ? `Timed out after ${timeoutMs}ms reading from the MacroForge sync endpoint.`
-          : `Could not reach the MacroForge sync endpoint: ${redactError(err)}`,
+      return new AgentError(
+        aborted ? `Timed out after ${timeoutMs}ms talking to MacroForge.` : `Could not reach MacroForge: ${redactError(err)}`,
         { kind: aborted ? 'timeout' : 'network' },
       );
     };
-
     try {
       let res;
       try {
         /* `manual` rather than `follow`: the https check in config.js applies
-           to the configured origin, and a redirect would carry the code in the
-           query string to somewhere that was never checked. */
-        res = await doFetch(url, { signal: ctrl.signal, redirect: 'manual', headers: { accept: 'application/json' } });
+           to the configured origin, and a redirect would carry the key to
+           somewhere that was never checked. */
+        res = await doFetch(`${baseUrl}/api/elite`, {
+          method: 'POST',
+          signal: ctrl.signal,
+          redirect: 'manual',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({ ...payload, key }),
+        });
       } catch (err) {
-        /* A fetch rejection carries the URL — and therefore the code — in its
-           cause on several runtimes. It does not get through unredacted. */
         throw abortError(err);
       }
-
       if (res.status >= 300 && res.status < 400) {
-        throw new SyncError(`The sync endpoint redirected (HTTP ${res.status}). Redirects are not followed, because the destination has not been checked for https.`, { status: res.status, kind: 'redirect' });
+        throw new AgentError(`MacroForge redirected (HTTP ${res.status}). Redirects are not followed, because the destination has not been checked for https.`, { status: res.status, kind: 'redirect' });
       }
-      if (res.status === 400) throw new SyncError('The sync endpoint rejected the sync code as malformed.', { status: 400, kind: 'bad-code' });
-      if (res.status === 503) throw new SyncError('MacroForge sync storage is not configured on the server.', { status: 503, kind: 'unconfigured' });
-      if (!res.ok) throw new SyncError(`The MacroForge sync endpoint returned HTTP ${res.status}.`, { status: res.status, kind: 'http' });
-
+      let body;
       try {
-        return await res.json();
+        body = await res.json();
       } catch (err) {
-        if (err instanceof SyncError) throw err;
-        /* The parse error is deliberately not quoted: V8 puts a fragment of
-           the body into it, and the body is the user's health data. */
         if (err && (err.name === 'AbortError' || err.name === 'TimeoutError')) throw abortError(err);
-        throw new SyncError('The sync endpoint returned a body that is not valid JSON.', { status: res.status, kind: 'parse' });
+        /* The parse error is deliberately not quoted: V8 puts a fragment of
+           the body into it, and the body is the member's health data. */
+        if (res.ok) throw new AgentError('MacroForge returned a body that is not valid JSON.', { status: res.status, kind: 'parse' });
+        body = {};
       }
+      if (!res.ok) {
+        const [kind, fixed] = MESSAGES[res.status] || [res.status === 403 ? (body && body.reason === 'elite' ? 'paused' : 'scope') : 'http', null];
+        /* The server's own error text is written for people and names no
+           secret; it is still scrubbed on the way out. */
+        const said = body && typeof body.error === 'string' ? body.error : `MacroForge returned HTTP ${res.status}.`;
+        throw new AgentError(fixed || said, { status: res.status, kind });
+      }
+      return body;
     } finally {
       clearTimeout(timer);
     }
   }
 
+  const todayOf = () => (typeof today === 'function' ? today() : today);
   async function refresh(t) {
-    const body = await get(cache ? cache.rev : -1);
-    const rev = Number(body && body.rev) || 0;
-
-    /* rev 0 means this code has never pushed — a real, expected state, not an
-       error. It is what a user who created a code and has not synced yet has. */
-    if (rev === 0) {
-      cache = { rev: 0, data: null, at: t };
-      return snapshot(0, null, t, false);
-    }
-    if (body.unchanged && cache) {
-      cache = { rev, data: cache.data, at: t };
-      return snapshot(rev, cache.data, t, true);
-    }
-    const data = body && typeof body.data === 'object' ? body.data : null;
-    cache = { rev, data, at: t };
-    return snapshot(rev, data, t, false);
+    const body = await post({ action: 'agent.summary', days, ...(todayOf() ? { today: todayOf() } : {}) });
+    cache = { body, at: t };
+    return view(body, t, false);
   }
+  const view = (body, at, cached) => ({
+    assistant: body.assistant || null,
+    summary: body.summary || null,
+    synced: !!body.synced,
+    empty: !body.synced,
+    fetchedAt: at,
+    cached,
+  });
 
   return {
-    /** @returns {Promise<{rev:number, data:object|null, empty:boolean, fetchedAt:number, cached:boolean}>} */
+    /** @returns {Promise<{assistant: object, summary: object, synced: boolean, empty: boolean, fetchedAt: number, cached: boolean}>} */
     async read() {
       const t = now();
-      if (cache && t - cache.at < cacheTtlMs) return snapshot(cache.rev, cache.data, cache.at, true);
+      if (cache && t - cache.at < cacheTtlMs) return view(cache.body, cache.at, true);
       /* Several tool calls can arrive together — a JSON-RPC batch is enough —
-         and they all want the same snapshot. One read serves all of them. */
+         and they all want the same summary. One read serves all of them. */
       if (!inFlight) inFlight = refresh(t).finally(() => { inFlight = null; });
       return inFlight;
     },
 
-    /** Drop the in-memory snapshot. Nothing else holds it. */
+    /** A change the member allowed: agent.logWorkout, agent.addShopping, agent.assign … */
+    async write(action, payload) {
+      const body = await post({ ...payload, action: `agent.${action}` });
+      cache = null; // the next read shows the change
+      return body;
+    },
+
+    /** Drop the in-memory summary. Nothing else holds it. */
     forget() {
       cache = null;
     },

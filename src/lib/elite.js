@@ -335,6 +335,23 @@ export function dayScore(totals, goals) {
   if (Math.abs(cals - gc) <= gc * 0.1) hit++;
   return hit / 4;
 }
+/** engine.ts computeTDEE, line for line: average intake against the smoothed
+ *  weight trend over the last 28 days. ok:false until there are 14 logged
+ *  days and weigh-ins spanning 14 days. Pinned to engine.ts by test. */
+export function computeTdee({ log, weights, unit, windowDays = 28, today }) {
+  const end = today; const start = addDaysIso(end, -(windowDays - 1));
+  const trend = weightTrend(weights).filter((w) => w.date >= start && w.date <= end);
+  const byDay = {};
+  log.forEach((e) => { if (e.date >= start && e.date <= end) { const q = num(e.servings) || 0; byDay[e.date] = (byDay[e.date] || 0) + calsFrom(e.protein, e.carbs, e.fat) * q; } });
+  const loggedDays = Object.keys(byDay).length;
+  if (loggedDays < 14 || trend.length < 2) return { ok: false, loggedDays, weighIns: trend.length };
+  const span = Math.max(1, Math.round((Date.parse(`${trend[trend.length - 1].date}T00:00:00Z`) - Date.parse(`${trend[0].date}T00:00:00Z`)) / 864e5));
+  if (span < 14) return { ok: false, loggedDays, weighIns: trend.length };
+  const avgIntake = Object.values(byDay).reduce((a, b) => a + b, 0) / loggedDays;
+  const delta = trend[trend.length - 1].trend - trend[0].trend;
+  const tdee = avgIntake - (delta * (unit === 'kg' ? 7700 : 3500)) / span;
+  return { ok: true, tdee: Math.round(tdee), avgIntake: Math.round(avgIntake), delta: r1(delta), span, loggedDays, weighIns: trend.length };
+}
 export const addDaysIso = (iso, n) => {
   const [y, m, d] = iso.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + n));
@@ -348,7 +365,7 @@ export const setsOf = (ex) => (isObj(ex) && Array.isArray(ex.sets) ? ex.sets.fil
 
 /** What a trainer gets to see of one client, computed from the member's own
  *  synced data and cut down to the scopes the member approved. */
-export function summarizeMember(blob, { scopes, trainerId, linkedTrainerIds, eliteActive, today, days = 14 }) {
+export function summarizeMember(blob, { scopes, trainerId, linkedTrainerIds, eliteActive, today, days = 14, tdee = false }) {
   const data = blob && typeof blob === 'object' ? blob : {};
   const settings = data.settings || {};
   // the link's scopes were cleaned for its kind when it was made
@@ -394,6 +411,15 @@ export function summarizeMember(blob, { scopes, trainerId, linkedTrainerIds, eli
       weighIns: trend.map((w) => ({ date: w.date, weight: w.weight, trend: w.trend })),
       change: trend.length >= 2 ? r1(trend[trend.length - 1].trend - trend[0].trend) : null,
     };
+    /* the app's adaptive TDEE, for an assistant only (agent.summary asks for it),
+       and only where both the food and the weight are shared. It averages 28
+       days of intake, longer than a trainer's 14-day view, so a trainer's
+       summary does not carry it. */
+    if (tdee && allowed.has('see_food')) {
+      const log = (Array.isArray(data.log) ? data.log : []).filter((e) => isObj(e) && typeof e.date === 'string');
+      const weights = (Array.isArray(data.weights) ? data.weights : []).filter((w) => isObj(w) && typeof w.date === 'string' && w.date <= today);
+      out.weight.tdee = computeTdee({ log, weights, unit: out.unit, today });
+    }
   }
 
   if (allowed.has('see_training')) {

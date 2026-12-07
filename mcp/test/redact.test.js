@@ -1,6 +1,23 @@
 import { describe, it, expect } from 'vitest';
 import { redact, redactError } from '../lib/redact.js';
 
+describe('redact: assistant keys', () => {
+  const KEY = 'AK-ABCD-EFGH-JKMN-PQRS-TVWX-YZ23-4567';
+  it('strips a whole key, not a 16-character bite of it', () => {
+    const out = redact(`using ${KEY} now`);
+    expect(out).toBe('using [redacted-assistant-key] now');
+  });
+  it('strips a key typed lower-case, with spaces, or with no separators', () => {
+    for (const k of [KEY.toLowerCase(), KEY.replace(/-/g, ' '), KEY.replace(/-/g, '')]) expect(redact(`x ${k} y`)).not.toMatch(/ABCD|abcd/);
+  });
+  it('strips "key":"…" in a quoted request body', () => {
+    expect(redact('{"action":"agent.summary","key":"whatever-it-is"}')).toBe('{"action":"agent.summary","key":"[redacted]"}');
+  });
+  it('control: leaves ordinary text alone', () => {
+    expect(redact('Bench press 185x5 on 2026-12-07')).toBe('Bench press 185x5 on 2026-12-07');
+  });
+});
+
 const CODE = 'ABCD-EFGH-JKMN-PQRS';
 
 describe('redact', () => {

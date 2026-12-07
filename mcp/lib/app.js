@@ -19,6 +19,7 @@ const load = async (file) => {
 };
 
 export const engine = await load('engine.ts');
-export const grocery = await load('grocery.ts');
-export const syncLib = await load('sync.ts');
 export const reminders = await load('reminders.ts');
+/* The Elite rules the server enforces: the assistant key's shape and the
+   permission names, from the same file api/_elite-core.js imports. */
+export const eliteLib = await load('elite.js');

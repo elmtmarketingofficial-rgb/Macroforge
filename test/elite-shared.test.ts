@@ -36,6 +36,60 @@ describe('maths pinned to engine.ts', () => {
   it('the grocery categories are exactly the pyramid’s categories', () => {
     expect([...L.GROCERY_CATEGORIES].sort()).toEqual(Object.keys(CATEGORY_WEIGHT).sort());
   });
+
+  /* An assistant's adaptive TDEE is computed on the server (agent.summary),
+     so it must be the number the member's own Weight screen shows. */
+  describe('computeTdee', () => {
+    const TODAY = '2026-12-07';
+    const day = (n: number) => E.addDays(TODAY, -n);
+    const tdeeLog = (days: number[], extra: any[] = []) => [
+      ...days.flatMap((n) => [
+        { date: day(n), servings: 2, protein: 26, carbs: 0, fat: 10 },
+        { date: day(n), servings: '1.5', protein: 4, carbs: 45, fat: 0.5 },
+      ]),
+      ...extra,
+    ];
+    const tdeeWeights = (spanDays: number[], unit = 'lb') => spanDays.map((n, i) => ({ date: day(n), weight: (unit === 'kg' ? 86 : 190) - i * 0.4 }));
+    const twentyDays = Array.from({ length: 28 }, (_, i) => i).filter((i) => i % 7 !== 3 && i % 7 !== 5);
+    const both = (args: any) => [L.computeTdee({ ...args, today: TODAY }), E.computeTDEE({ ...args, today: TODAY })];
+
+    it('ok: the same tdee, intake, delta and span as engine.ts', () => {
+      const [mine, app] = both({ log: tdeeLog(twentyDays), weights: tdeeWeights([0, 5, 10, 15, 20, 26]), unit: 'lb' });
+      expect(app.ok).toBe(true); // control: this case reaches the arithmetic, not the early return
+      expect(mine).toEqual(app);
+    });
+    it('kg, entries outside the window, malformed servings and a zero weigh-in', () => {
+      const extra = [{ date: day(40), servings: 3, protein: 50, carbs: 50, fat: 50 }, { date: day(1), servings: 'x', protein: 9, carbs: 9, fat: 9 }, { date: E.addDays(TODAY, 2), servings: 1, protein: 99, carbs: 0, fat: 0 }];
+      const weights = [...tdeeWeights([0, 7, 14, 21, 27], 'kg'), { date: day(3), weight: 0 }, { date: day(45), weight: '88' }];
+      const [mine, app] = both({ log: tdeeLog(twentyDays, extra), weights, unit: 'kg' });
+      expect(app.ok).toBe(true);
+      expect(mine).toEqual(app);
+    });
+    it('not ok: under 14 logged days, and a weigh-in span under 14 days', () => {
+      const short = both({ log: tdeeLog([0, 1, 2, 4, 6, 7, 8, 9, 10, 11, 13, 14, 15]), weights: tdeeWeights([0, 20]), unit: 'lb' });
+      expect(short[1].ok).toBe(false);
+      expect(short[0]).toEqual(short[1]);
+      const narrow = both({ log: tdeeLog(twentyDays), weights: tdeeWeights([0, 6, 13]), unit: 'lb' });
+      expect(narrow[1]).toMatchObject({ ok: false, weighIns: 3 });
+      expect(narrow[0]).toEqual(narrow[1]);
+    });
+    it('control: the comparison is sensitive — the unit alone moves the number', () => {
+      const args = { log: tdeeLog(twentyDays), weights: tdeeWeights([0, 5, 10, 15, 20, 26]) };
+      const lb = L.computeTdee({ ...args, unit: 'lb', today: TODAY });
+      const kg = L.computeTdee({ ...args, unit: 'kg', today: TODAY });
+      expect(lb.ok && kg.ok).toBe(true);
+      expect(lb.tdee).not.toBe(kg.tdee);
+    });
+    it('summarizeMember carries it for an assistant only, and only when food and weight are both shared', () => {
+      const blob = { settings: { unit: 'lb' }, log: tdeeLog(twentyDays), weights: tdeeWeights([0, 5, 10, 15, 20, 26]) };
+      const want = E.computeTDEE({ log: blob.log as any, weights: blob.weights as any, unit: 'lb', today: TODAY });
+      const s = L.summarizeMember(blob, { scopes: ['see_food', 'see_weight'], trainerId: 'ag_x', today: TODAY, days: 30, tdee: true });
+      expect(s.weight.tdee).toEqual(want);
+      expect(L.summarizeMember(blob, { scopes: ['see_weight'], trainerId: 'ag_x', today: TODAY, days: 30, tdee: true }).weight.tdee).toBeUndefined();
+      // a trainer's summary (trainer.client) is what it was in round 1
+      expect(L.summarizeMember(blob, { scopes: ['see_food', 'see_weight'], trainerId: 't1', today: TODAY }).weight.tdee).toBeUndefined();
+    });
+  });
 });
 
 describe('codes', () => {

@@ -1,82 +1,96 @@
-/* A synced payload with the same shape the app pushes (App.jsx:2857 —
-   settings plus the ten SYNC_STORES). Dates are generated relative to a given
-   `today` because the engines that matter here — computeTDEE's 28-day window,
-   the range defaults — are all relative to today, and a fixture with hard-coded
-   dates would quietly stop exercising them. */
+/* A made-up member and the REAL server: api/_elite-core.js and api/sync.js
+   over the in-memory Redis the app's own server tests use. Nothing here is a
+   stub of the server's answer — what the tools read is what agent.summary
+   actually returns for this data. All names and numbers are invented. */
+import http from 'node:http';
 import { engine } from '../lib/app.js';
+import { createRedisMock, call } from '../../test/redis-mock.ts';
+import { createElite } from '../../api/_elite-core.js';
+import { createSyncHandler } from '../../api/sync.js';
 
-const { addDays } = engine;
+export const CODE = 'ABCD-EFGH-JKMN-PQRS'; // the member's sync code: never given to the assistant
+export const ADMIN = 'made-up-admin-token';
 
-export const CODE = 'ABCD-EFGH-JKMN-PQRS';
-
+/** 28 days of food on 20 of them, weigh-ins across 26 days, a plan, a list, workouts. */
 export function makePayload(today) {
-  const day = (n) => addDays(today, -n);
-
-  /* 20 consecutive days of food and weigh-ins: past computeTDEE's floor of 14
-     logged days and a 14-day weigh-in span, so the "available" branch is real. */
-  const history = Array.from({ length: 20 }, (_, i) => i);
-  const log = history.map((i) => ({
-    id: `h${i}`, date: day(i), meal: 'lunch', refType: 'custom', refId: null,
-    name: 'Daily total', category: 'Other', servings: 1, unitLabel: 'portion',
-    protein: 150, carbs: 200, fat: 55, fiber: 25, sugar: 40,
-  }));
-  const weights = history.map((i) => ({ id: `w${i}`, date: day(i), weight: 200 + i * 0.1 }));
-
-  /* Today gets two more entries so the by-meal grouping and per-100g maths are
-     exercised: oats logged in grams (macros per gram), chicken per serving. */
-  log.unshift(
-    { id: 'oats', date: today, meal: 'breakfast', refType: 'food', refId: 'f-oats', name: 'Oats', category: 'Carbs', servings: 100, unitLabel: 'g', protein: 0.13, carbs: 0.67, fat: 0.07, fiber: 0.1, sugar: 0.01 },
-    { id: 'chk', date: today, meal: 'lunch', refType: 'food', refId: 'f-chicken', name: 'Chicken breast', category: 'Protein', servings: 2, unitLabel: null, protein: 31, carbs: 0, fat: 3 },
-  );
-
+  const d = (n) => engine.addDays(today, -n);
+  const log = [];
+  for (let i = 0; i < 28; i++) {
+    if (i % 7 === 3 || i % 7 === 5) continue; // 8 unlogged days
+    log.push({ id: `l${i}`, date: d(i), meal: 'lunch', name: 'Chicken thighs', servings: 2, protein: 26, carbs: 0, fat: 10, category: 'Protein' });
+    log.push({ id: `r${i}`, date: d(i), meal: 'dinner', name: 'Jasmine rice', servings: 1.5, protein: 4, carbs: 45, fat: 0.5, category: 'Grains' });
+  }
   return {
     settings: {
-      unit: 'lb', days: 7,
-      goals: { protein: '180', carbs: '250', fat: '70' },
-      goalMode: 'coached',
-      coach: { goalType: 'cut', rate: 1 },
-      profile: null,
-      meals: [
-        { id: 'breakfast', label: 'Breakfast', time: '08:00', kind: 'breakfast' },
-        { id: 'lunch', label: 'Lunch', time: '13:00', kind: 'lunch' },
-        { id: 'dinner', label: 'Dinner', time: '19:00', kind: 'dinner' },
-      ],
-      remind: { enabled: false, nudge: true },
-      waterMl: 2000, fiberG: 30, sugarMaxG: 50,
+      unit: 'lb', goals: { protein: '160', carbs: '220', fat: '60' }, goalsAt: engine.addDays(today, -40) + 'T00:00:00.000Z',
+      /* the ids the app writes today; legacy m1/m2 schedules are migrated on load (App.jsx) */
+      meals: [{ id: 'breakfast', label: 'Breakfast', time: '07:30', kind: 'breakfast' }, { id: 'lunch', label: 'Lunch', time: '12:30', kind: 'lunch' }, { id: 'dinner', label: 'Dinner', time: '18:30', kind: 'dinner' }],
     },
-    foods: [
-      { id: 'f-oats', name: 'Oats', category: 'Carbs', unit: 'g100', protein: 13, carbs: 67, fat: 7 },
-      { id: 'f-chicken', name: 'Chicken breast', category: 'Protein', protein: 31, carbs: 0, fat: 3 },
-    ],
-    recipes: [{ id: 'r1', name: 'Chicken and oats', portions: 1, items: [{ foodId: 'f-chicken', servings: 2 }, { foodId: 'f-oats', servings: 100 }] }],
+    foods: [], recipes: [], water: [], routines: [], assignments: [],
     log,
+    weights: [0, 5, 10, 15, 20, 26].map((n, i) => ({ id: `w${n}`, date: d(n), weight: 190 - i * 0.4 })),
+    workouts: [
+      { id: 'k1', date: d(2), title: 'Upper', routineId: null, exercises: [{ id: 'e1', name: 'Bench press', rest: 90, sets: [{ id: 's1', weight: '185', reps: '5', done: true }, { id: 's2', weight: '175', reps: '8', done: true }] }] },
+      { id: 'k2', date: d(6), title: 'Lower', routineId: null, exercises: [{ id: 'e2', name: 'Squat', rest: 120, sets: [{ id: 's3', weight: '225', reps: '5', done: true }] }] },
+    ],
     plan: [
-      { id: 'p1', date: today, meal: 'dinner', refType: 'food', refId: 'f-chicken', name: 'Chicken breast', servings: 3, unitLabel: null, protein: 31, carbs: 0, fat: 3 },
-      { id: 'p2', date: addDays(today, 1), meal: 'lunch', refType: 'recipe', refId: 'r1', name: 'Chicken and oats', servings: 1, protein: 75, carbs: 67, fat: 13 },
+      { id: 'p1', date: today, meal: 'lunch', name: 'Turkey chili', servings: 1, protein: 35, carbs: 30, fat: 9, unitLabel: null, category: 'Protein' },
+      { id: 'p2', date: engine.addDays(today, 1), meal: 'dinner', name: 'Salmon and potatoes', servings: 1, protein: 38, carbs: 40, fat: 18, unitLabel: null, category: 'Protein' },
     ],
     groceries: [
-      { id: 'g1', name: 'Chicken breast', category: 'Protein', qty: 900, unitLabel: 'g', protein: 0.31, carbs: 0, fat: 0.03, checked: false, source: 'manual' },
-      { id: 'g2', name: 'Oats', category: 'Carbs', qty: 500, unitLabel: 'g', protein: 0.13, carbs: 0.67, fat: 0.07, checked: true, source: 'manual' },
+      { id: 'g1', name: 'Eggs', category: 'Dairy & Eggs', qty: 12, protein: 6, carbs: 0, fat: 5, checked: false, source: 'manual' },
+      { id: 'g2', name: 'Spinach', category: 'Produce', qty: 1, protein: 3, carbs: 4, fat: 0, checked: true, source: 'manual' },
     ],
-    pantry: [{ id: 'pa1', name: 'Olive oil', category: 'Fats', qty: 250, unitLabel: 'g', protein: 0, carbs: 0, fat: 1, checked: false, source: 'manual' }],
-    water: [{ id: 'wa1', date: today, ml: 500 }, { id: 'wa2', date: today, ml: 750 }],
-    workouts: [
-      {
-        id: 'wo1', date: today, title: 'Push A', routineId: null,
-        exercises: [{
-          id: 'e1', name: 'Bench Press', rest: 90,
-          sets: [
-            { id: 's1', weight: '185', reps: '8', done: true },
-            { id: 's2', weight: '185', reps: '6', done: true },
-          ],
-        }],
-      },
-      {
-        id: 'wo2', date: day(45), title: 'Old push', routineId: null,
-        exercises: [{ id: 'e2', name: 'Bench Press', rest: 90, sets: [{ id: 's3', weight: '205', reps: '5', done: true }] }],
-      },
-    ],
-    routines: [{ id: 'ro1', name: 'Push A', exercises: [{ name: 'Bench Press', sets: 3, rest: 90 }] }],
-    weights,
+    pantry: [{ id: 'pa1', name: 'Rolled oats', category: 'Grains', qty: 1, protein: 5, carbs: 27, fat: 3 }],
   };
 }
+
+/** The real server for one Elite member with synced data. */
+export async function makeServer(today, { payload = makePayload(today) } = {}) {
+  const mock = createRedisMock();
+  const elite = createElite({ redis: mock.redis, env: { ADMIN_TOKEN: ADMIN }, sendPush: async () => 'sent', log: { error() {} } });
+  const sync = createSyncHandler({ redis: mock.redis, configured: true, onDelete: (h) => elite.endMember(h) });
+  const act = (action, body = {}) => elite.handle({ action, ...body }, { ip: '192.0.2.1' });
+  if (payload) {
+    const pushed = await call(sync, { method: 'POST', body: { code: CODE, baseRev: 0, data: payload } });
+    if (pushed.status !== 200) throw new Error(`fixture: push failed ${pushed.status}`);
+  }
+  const minted = await act('admin.mintCodes', { token: ADMIN, count: 1 });
+  const redeemed = await act('member.redeem', { code: CODE, eliteCode: minted.body.codes[0] });
+  if (redeemed.status !== 200) throw new Error('fixture: redeem failed');
+  return {
+    mock, elite, act, eliteCode: minted.body.codes[0],
+    /** The member connects an assistant in the app. */
+    async connect(scopes, name = 'Claude Desktop') {
+      const r = await act('member.createAgent', { code: CODE, name, scopes });
+      if (r.status !== 200) throw new Error(`fixture: createAgent ${r.status} ${r.body.error}`);
+      return { key: r.body.key, linkId: r.body.agent.linkId };
+    },
+    blob: () => JSON.parse(mock.kv.get([...mock.kv.keys()].find((k) => k.endsWith(':data'))) || 'null'),
+    /** fetch() as the MCP client calls it, answered in-process by the real dispatcher. */
+    fetchImpl: async (url, opts) => {
+      const u = new URL(url);
+      if (u.pathname !== '/api/elite' || opts.method !== 'POST') return { ok: false, status: 405, json: async () => ({}) };
+      const out = await elite.handle(JSON.parse(opts.body), { ip: '192.0.2.1' });
+      return { ok: out.status >= 200 && out.status < 300, status: out.status, json: async () => out.body };
+    },
+  };
+}
+
+/** The same dispatcher behind a real HTTP port, for the stdio end-to-end test. */
+export function listen(server) {
+  const requests = [];
+  const h = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    let body = {};
+    try { body = JSON.parse(raw || '{}'); } catch {}
+    requests.push({ method: req.method, path: req.url, action: body.action, hasKey: typeof body.key === 'string' });
+    const out = req.method === 'POST' && req.url === '/api/elite' ? await server.elite.handle(body, { ip: '192.0.2.1' }) : { status: 405, body: {} };
+    res.writeHead(out.status, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(out.body));
+  });
+  return new Promise((resolve) => h.listen(0, '127.0.0.1', () => resolve({ http: h, requests, url: `http://127.0.0.1:${h.address().port}` })));
+}
+
+export { call };

@@ -78,8 +78,12 @@ export function createSession({ serverInfo, instructions, tools, callTool, log =
       case 'ping':
         return ok(id, {});
 
-      case 'tools/list':
-        return ok(id, { tools: tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })) });
+      /* `tools` may be a function: which tools exist can depend on what the
+         member allowed this key to do. */
+      case 'tools/list': {
+        const list = typeof tools === 'function' ? await tools() : tools;
+        return ok(id, { tools: list.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })) });
+      }
 
       case 'tools/call': {
         const name = params && params.name;

@@ -733,7 +733,8 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       const blob = parse(await redis('GET', keysOf(g.link.memberKey).data));
       const linkedTrainerIds = await actorIdsOf(g.link.memberKey);
       const days = Math.min(90, Math.max(7, Math.round(num(body.days)) || 30));
-      const summary = summarizeMember(blob, { scopes: g.link.scopes, trainerId: g.actor.id, linkedTrainerIds, eliteActive: true, today: todayFrom(body), days });
+      // tdee: the assistant's weight tool shows the app's own number; a trainer's summary is unchanged
+      const summary = summarizeMember(blob, { scopes: g.link.scopes, trainerId: g.actor.id, linkedTrainerIds, eliteActive: true, today: todayFrom(body), days, tdee: true });
       return R(200, { assistant: { name: g.link.name, label: g.actor.name, scopes: g.link.scopes, created: g.link.created }, summary, synced: !!blob });
     },
   };

@@ -373,11 +373,44 @@ are in production; the record of how each rule was checked is
   privacy note names Anthropic; "Clear all data" also removes a trainer
   account from the device; limits of 3 trainers per member, 200 clients per
   trainer, 60 trainer changes per client per day.
-- **Not built yet:** billing (blocked by the rule above), an admin screen (the
-  admin actions are API calls), telling a member when the trainer adds
-  something, editing a trainer-logged workout, a cap on trainer reads, and
-  agent keys (Stage 3, which would extend the read-only MCP server on branch
-  `feat/mcp-server`; see `ELITE-VERIFY.md`).
+**Round 2, live 7 Dec 2026 (main cb7e69a), after Ethan said "Build the rest
+out":**
+
+- **Trainer edits.** A trainer can edit or remove a workout he logged, and
+  remove a shopping item he added that the member hasn't ticked off.
+- **Telling the member.** A "New from <trainer>" card on Today and Coach, and
+  a phone notification to devices with notifications on: at most one per
+  10 minutes, saying "Your trainer added …". The lock screen never shows a
+  typed name, food, number or note.
+- **AI assistants (Stage 3).** Settings → Elite → "Connect an AI assistant"
+  makes an `AK-` key; the member ticks what it can see and change, and
+  changes default to off. The MCP server in `mcp/` (merged from
+  `feat/mcp-server`) now uses that key instead of the sync code. It works
+  with Claude Desktop, Claude Code or Sterling. Its changes are labelled as
+  the assistant, and removing it in the app cuts it off at once.
+- **Admin screen.** Settings → "Elite admin", in developer mode only
+  (`#admin=<ADMIN_TOKEN>`). It makes codes, lists them with status, pauses
+  and resumes Elite, and lists and removes trainers.
+- **Limits:** 500 reads per link a day; at most 60 shopping items per link a
+  day; new trainer accounts are capped at 100 a day overall and 5 per address
+  (IPv6 counted per /64).
+- **Independent review of both rounds** found two real defects, both fixed
+  before this deploy:
+  - a trainer link could survive removal in a narrow race. Removed links now
+    stay removed, and every action checks that the link is still on the
+    member's list;
+  - a removed trainer's records could block the next trainer from setting
+    targets.
+  - Four minor ones were fixed as well.
+- **Checked:** 278 app tests and 82 connector tests, an 82-step three-device
+  browser run, and two live runs on macroforge.club with throwaway data
+  (19 steps for round 2, 31 for round 1 again), all deleted afterwards. The
+  live round-2 run included the real MCP server reading production through
+  a key, then being refused once the key was removed.
+- **Not built:** billing (the rule above); a public trainer directory (out of
+  scope, his words).
+- **Not yet seen live:** a real phone notification (none of the test
+  accounts had notifications on).
 
 ---
 

@@ -2476,7 +2476,7 @@ function SettingsModal({ open, onClose, onManageLibrary, onManageRecipes, onMana
         {onGetUpdates && <Row icon={<Bell size={18} />} label="Updates & photo scans" sub="Add your email for beta news and 30 photo scans a day" onClick={onGetUpdates} right={<ChevronRight size={16} style={{ color: T.faint }} />} />}
         <Row icon={<MessageSquare size={18} />} label="Send feedback" sub="Bugs, walls, wishes — straight to the builder" onClick={onSendFeedback} right={<ChevronRight size={16} style={{ color: T.faint }} />} />
         {hasAdmin && <Row icon={<ScanLine size={18} />} label="Unknown-food reports" sub="Developer — barcodes the app had no knowledge of" onClick={onViewReports} right={<ChevronRight size={16} style={{ color: T.faint }} />} />}
-        {hasAdmin && onEliteAdmin && <Row icon={<Crown size={18} />} label="Elite admin" sub="Developer — Elite codes, members and trainers" onClick={onEliteAdmin} right={<ChevronRight size={16} style={{ color: T.faint }} />} />}
+        {hasAdmin && onEliteAdmin && <Row icon={<Crown size={18} />} label="Elite admin" sub="Developer — Elite codes and trainers" onClick={onEliteAdmin} right={<ChevronRight size={16} style={{ color: T.faint }} />} />}
         {onAddStarterPack && <Row icon={<Sparkles size={18} />} label="Add the starter pack" sub={`${STARTER_FOODS.length} whole foods + ${STARTER_RECIPES.length} meals — skips anything you already have`} onClick={onAddStarterPack} />}
         <Row icon={<Download size={18} />} label="Export all data (JSON)" sub="Download a backup of everything" onClick={onExport} />
         <Row icon={<Upload size={18} />} label="Import data (JSON)" sub="Restore a v1 or v2 backup" onClick={() => fileRef.current && fileRef.current.click()} />

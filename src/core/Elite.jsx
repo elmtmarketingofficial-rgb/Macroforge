@@ -270,7 +270,7 @@ function AgentsSection({ syncCode, agents, onRefresh }) {
       {agents.length === 0 && !open && <Note style={{ marginBottom: 10 }}>None connected. An assistant such as Claude can read the parts of your data you choose, and add to them if you let it.</Note>}
       <div className="flex flex-col gap-2 mb-3">
         {agents.map((a) => (
-          <div key={a.linkId} className="rounded-xl p-3" style={{ background: T.panel2, border: `1px solid ${T.border}` }}>
+          <div key={a.linkId} className="rounded-xl p-3" style={{ background: T.panel2, border: `1px solid ${T.border}` }} data-agent-row={a.linkId}>
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-sm truncate" style={{ color: T.text, fontWeight: 700 }}>{agentLabel(a.agent.name)}</div>

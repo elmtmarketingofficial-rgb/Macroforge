@@ -9,10 +9,18 @@
 // The only fake is the model call (no Anthropic request is made).
 // Browser contexts are devices: the member's phone, the trainer's phone, and
 // later the member's second device. All names and data are made up.
+//
+// Round 2 adds: a trainer's edit and removals reaching the member's second
+// device (read from that device's own IndexedDB), the "New from …" card, an
+// AI-assistant key made in the app and used through the REAL mcp/server.js
+// binary (spawned over stdio, talking HTTP to the same in-process server),
+// removed in the app and refused afterwards, and the Elite admin screen.
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import http from 'node:http';
 
 const BASE = process.argv[2] || 'http://127.0.0.1:5199/';
 const SHOTS = process.argv[3] || fileURLToPath(new URL('../../elite-screens/', import.meta.url));
@@ -34,6 +42,64 @@ const elite = createElite({
   log: { error() {} },
 });
 const sync = createSyncHandler({ redis: mock.redis, configured: true, onDelete: (h) => elite.endMember(h) });
+
+/* The same server instance on a real loopback port, for the MCP server binary
+   (it refuses plaintext http anywhere but loopback). Every request is recorded. */
+const mcpRequests = [];
+const httpApi = http.createServer(async (req, res) => {
+  let raw = '';
+  for await (const c of req) raw += c;
+  let out = { status: 404, body: { error: 'not found' } };
+  let action = '';
+  try {
+    const body = JSON.parse(raw || '{}');
+    action = String(body.action || '');
+    if (req.method === 'POST' && req.url === '/api/elite') out = await elite.handle(body, { ip: '127.0.0.1' });
+  } catch { out = { status: 400, body: { error: 'bad json' } }; }
+  mcpRequests.push({ method: req.method, url: req.url, action, hasKey: /"key"\s*:/.test(raw) });
+  res.writeHead(out.status, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(out.body ?? null));
+});
+await new Promise((r) => httpApi.listen(0, '127.0.0.1', r));
+const API_URL = `http://127.0.0.1:${httpApi.address().port}`;
+
+/* The real mcp/server.js, spawned as an MCP client would, driven with
+   newline-delimited JSON-RPC over its stdin and stdout. */
+function mcpServer(key) {
+  const p = spawn(process.execPath, [fileURLToPath(new URL('../../mcp/server.js', import.meta.url))], {
+    env: { ...process.env, MACROFORGE_AGENT_KEY: key, MACROFORGE_BASE_URL: API_URL, MACROFORGE_CACHE_TTL_MS: '1', MACROFORGE_SYNC_CODE: '' },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let buf = ''; let stderr = ''; let n = 0;
+  const waiting = new Map();
+  p.stdout.on('data', (d) => {
+    buf += d;
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 1);
+      if (!line.trim()) continue;
+      const msg = JSON.parse(line);
+      if (msg.id != null && waiting.has(msg.id)) { waiting.get(msg.id)(msg); waiting.delete(msg.id); }
+    }
+  });
+  p.stderr.on('data', (d) => { stderr += d; });
+  const rpc = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++n;
+    const t = setTimeout(() => reject(new Error(`MCP ${method} timed out`)), 15000);
+    waiting.set(id, (m) => { clearTimeout(t); resolve(m); });
+    p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  });
+  const notify = (method, params = {}) => p.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n');
+  const tool = async (name, args = {}) => {
+    const m = await rpc('tools/call', { name, arguments: args });
+    const r = m.result || {};
+    const txt = r.content && r.content[0] ? r.content[0].text : '';
+    let json = null; try { json = JSON.parse(txt); } catch {}
+    return { isError: !!r.isError, text: txt, json };
+  };
+  return { rpc, notify, tool, stderr: () => stderr, close: () => p.kill() };
+}
+
 const apiLog = [];
 const received = { member: [], trainer: [] }; // every response body each device got
 let memberSyncCode = '';
@@ -80,6 +146,19 @@ const closeModal = (page) => page.mouse.click(4, 4);
 const text = (page) => page.evaluate(() => document.getElementById('root').textContent);
 const openSettings = async (page) => { await page.getByTitle('Settings').click(); await page.waitForTimeout(200); };
 const tab = (page, name) => page.getByRole('button', { name, exact: true }).first().click();
+/* What a device actually holds: its own IndexedDB (src/storage.ts), not the screen. */
+const held = (page, key) => page.evaluate((k) => new Promise((resolve) => {
+  const open = indexedDB.open('macroforge', 1);
+  open.onsuccess = () => {
+    const get = open.result.transaction('kv', 'readonly').objectStore('kv').get(k);
+    get.onsuccess = () => { try { resolve(JSON.parse(get.result || 'null')); } catch { resolve(null); } };
+    get.onerror = () => resolve(null);
+  };
+  open.onerror = () => resolve(null);
+}), key);
+const titles = (list) => (list || []).map((w) => w && w.title);
+const names = (list) => (list || []).map((g) => g && g.name);
+const serverCopy = () => JSON.parse(mock.kv.get(mock.keys('mf:sync:').find((k) => k.endsWith(':data'))));
 
 async function skipOnboarding(page, { targets } = {}) {
   await page.getByRole('button', { name: /Set it up/ }).click();
@@ -234,12 +313,26 @@ try {
   check('Coach uses the trainer targets, labelled with name and date', ct.includes('Targets set by Coach Dana') && ct.includes('180g protein'));
   check('Trainer goal and note show on the Coach', ct.includes('Squat 225 for 5') && ct.includes('Protein first at dinner.'));
   check('Elite member sees the chat', ct.includes('Ask your coach'));
+  const NEWS = 'New from Coach Dana: a workout, a shopping item, new targets, a goal and a note';
+  // the card's one line runs straight into its hint: nothing else (no title, no note text) is in it
+  check('Round 2: Coach shows "New from Coach Dana" with what arrived, by kind only', ct.includes(NEWS + 'Workouts are on the Train tab'));
   await shot(mp, '13-member-coach-trainer-targets');
 
   await tab(mp, 'Today');
   await mp.waitForTimeout(300);
   ct = await text(mp);
   check('Today runs on the trainer targets (180 protein)', ct.includes('180'));
+  check('Round 2: Today shows the same "New from" card', ct.includes(NEWS));
+  await shot(mp, '13c-member-today-new-from');
+  await mp.getByRole('button', { name: 'Got it' }).click();
+  await mp.waitForTimeout(300);
+  ct = await text(mp);
+  const seenStamp = await mp.evaluate(() => localStorage.getItem('mf2_trainerSeen'));
+  check('Round 2: one tap dismisses it, and the last-seen stamp is kept on the device', !ct.includes('New from') && !!seenStamp && !Number.isNaN(Date.parse(seenStamp)));
+  await tab(mp, 'Coach');
+  await mp.waitForTimeout(300);
+  check('Round 2: dismissed on Today means gone from Coach too', !(await text(mp)).includes('New from'));
+  await tab(mp, 'Today');
   await tab(mp, 'Train');
   await mp.waitForTimeout(300);
   ct = await text(mp);
@@ -273,6 +366,80 @@ try {
   await openSettings(mp2);
   c2 = await text(mp2);
   check('Second device: privacy line says what the trainer sees', c2.includes('Coach Dana can see') && c2.includes('On — linked to Coach Dana'));
+  await closeModal(mp2);
+
+  /* ---------- round 2: the trainer corrects and removes what he added; every device follows ---------- */
+  await openSettings(tp);
+  await tp.getByText("I'm a personal trainer").click();
+  await tp.getByText('Sam R.').click();
+  await tp.getByText('Last 14 days').first().waitFor();
+  // a second session and a second item, so there is something to remove
+  await tp.getByRole('button', { name: 'Log workout' }).first().click();
+  await tp.getByPlaceholder('Session').fill('Mobility');
+  await tp.getByPlaceholder('Exercise').fill('Hip airplanes');
+  await tp.locator('input[type=number]').nth(1).fill('8');
+  await tp.getByRole('button', { name: /Log workout$/ }).last().click();
+  await tp.getByText(/Workout logged to Sam R./).waitFor();
+  await tp.getByRole('button', { name: 'Shopping' }).click();
+  await tp.getByPlaceholder('e.g. Chicken thighs').fill('Cottage cheese');
+  await tp.getByRole('button', { name: /Add to their list/ }).click();
+  await tp.getByText(/Added to Sam R.’s shopping list/).waitFor();
+  // control: the second device has both before anything is removed
+  await mp2.reload();
+  await mp2.waitForTimeout(2500);
+  let w2 = await held(mp2, 'mf2_workouts'); let g2 = await held(mp2, 'mf2_groceries');
+  check('Round 2 control: the second device holds the new session and item first', titles(w2).includes('Mobility') && names(g2).includes('Cottage cheese') && titles(w2).includes('Leg day'));
+
+  await tp.getByRole('button', { name: 'Summary' }).click();
+  await tp.locator('[data-your-workout]').first().waitFor();
+  const st2 = await text(tp);
+  check('Round 2: his summary lists the sessions he logged and his unticked items', st2.includes('Sessions you logged') && st2.includes('Your items still on their list') && (await tp.locator('[data-your-workout]').count()) === 2 && (await tp.locator('[data-your-item]').count()) === 2);
+  await shot(tp, '12b-trainer-your-sessions-items');
+  const legBefore = serverCopy().workouts.find((w) => w.title === 'Leg day');
+  await tp.locator('[data-your-workout]', { hasText: 'Leg day' }).getByRole('button', { name: 'Edit' }).click();
+  check('Round 2: Edit opens the form with what is on record', (await tp.getByPlaceholder('Session').inputValue()) === 'Leg day' && (await tp.getByPlaceholder('Exercise').first().inputValue()) === 'Back squat');
+  await tp.getByPlaceholder('Session').fill('Leg day (corrected)');
+  await shot(tp, '12c-trainer-edit-form');
+  await tp.getByRole('button', { name: /Save changes/ }).click();
+  await tp.getByText(/Workout updated on Sam R.’s Train tab/).waitFor();
+  const legAfter = serverCopy().workouts.find((w) => w.id === legBefore.id);
+  check('Round 2: the edit is on the server copy, re-stamped, original logging kept', legAfter.title === 'Leg day (corrected)' && !!legAfter.loggedBy.editedAt && legAfter.loggedBy.at === legBefore.loggedBy.at && legAfter.loggedBy.name === 'Coach Dana');
+  const mob = tp.locator('[data-your-workout]', { hasText: 'Mobility' });
+  await mob.locator('button').last().click();
+  await mob.getByRole('button', { name: 'Tap again' }).click();
+  await tp.getByText(/Workout removed from Sam R.’s Train tab/).waitFor();
+  const cot = tp.locator('[data-your-item]', { hasText: 'Cottage cheese' });
+  await cot.locator('button').click();
+  await cot.getByRole('button', { name: 'Tap again' }).click();
+  await tp.getByText(/Removed from Sam R.’s shopping list/).waitFor();
+  await tp.waitForTimeout(500);
+  await shot(tp, '12d-trainer-after-edit-remove');
+  let sc = serverCopy();
+  check('Round 2: server copy has the removals; the member’s other items stay', !titles(sc.workouts).includes('Mobility') && !names(sc.groceries).includes('Cottage cheese') && names(sc.groceries).includes('Greek yogurt'));
+  await closeModal(tp);
+
+  // the second device, then the first: both follow, and neither brings anything back
+  await mp2.reload();
+  await mp2.waitForTimeout(2500);
+  w2 = await held(mp2, 'mf2_workouts'); g2 = await held(mp2, 'mf2_groceries');
+  check('Round 2: the second device holds the corrected session and neither removed record', titles(w2).includes('Leg day (corrected)') && !titles(w2).includes('Leg day') && !titles(w2).includes('Mobility') && !names(g2).includes('Cottage cheese') && names(g2).includes('Greek yogurt'));
+  await tab(mp2, 'Train');
+  await mp2.waitForTimeout(300);
+  check('Round 2: the second device’s Train tab shows the corrected title', (await text(mp2)).includes('Leg day (corrected)'));
+  await shot(mp2, '14b-second-device-train-after-edit');
+  await mp.reload();
+  await mp.waitForTimeout(2500);
+  const w1 = await held(mp, 'mf2_workouts'); const g1 = await held(mp, 'mf2_groceries');
+  check('Round 2: the first device follows too', titles(w1).includes('Leg day (corrected)') && !titles(w1).includes('Mobility') && !names(g1).includes('Cottage cheese'));
+  ct = await text(mp);
+  check('Round 2: after "Got it", only what changed since shows: "an updated workout"', ct.includes('New from Coach Dana: an updated workout' + 'Workouts are on the Train tab'));
+  await shot(mp, '13d-member-new-from-edit');
+  await mp.getByRole('button', { name: 'Got it' }).click();
+  // both devices sync again on a visit; the removals must still be gone afterwards
+  await mp2.reload(); await mp2.waitForTimeout(2000);
+  await mp.reload(); await mp.waitForTimeout(2000);
+  sc = serverCopy();
+  check('Round 2: removed stays removed after both devices have synced again', !titles(sc.workouts).includes('Mobility') && !names(sc.groceries).includes('Cottage cheese') && titles(sc.workouts).includes('Leg day (corrected)'));
   await mp2.context().close();
 
   /* ---------- chat ---------- */
@@ -308,6 +475,115 @@ try {
   await mp.waitForTimeout(300);
   ct = await text(mp);
   check('"Use Coach Dana’s" puts the trainer targets back', ct.includes('Targets set by Coach Dana'));
+
+  /* ---------- round 2: an AI assistant the member connects, used through the real mcp/ server ---------- */
+  await openSettings(mp);
+  await mp.getByText(/On — linked to Coach Dana/).click();
+  await mp.getByRole('button', { name: /Connect an AI assistant/ }).click();
+  await mp.getByPlaceholder('e.g. Claude Desktop').fill('Claude Desktop');
+  ct = await text(mp);
+  check('Round 2: the connect form offers 8 permissions, the plan and list among them, none ticked', (await mp.locator('[data-agent-scope]').count()) === 8 && ct.includes('Your meal plan') && ct.includes('Your shopping list and pantry') && !ct.includes('Claude Desktop (AI assistant) can'));
+  for (const s of ['see_food', 'see_training', 'log_workouts']) await mp.locator(`[data-agent-scope="${s}"]`).click();
+  ct = await text(mp);
+  check('Round 2: before making the key, the member reads exactly what it will get', ct.includes('Claude Desktop (AI assistant) can see your daily food totals and targets and your workouts'));
+  await shot(mp, '24-member-connect-assistant');
+  await mp.getByRole('button', { name: /Make the key/ }).click();
+  await mp.locator('[data-agent-key]').waitFor();
+  const agentKey = (await mp.locator('[data-agent-key]').innerText()).trim();
+  check('Round 2: the key is shown once, in the AK- format', /^AK(-[A-Z0-9]{4}){7}$/.test(agentKey), agentKey.replace(/[A-Z0-9]/g, 'x'));
+  const kvAll = JSON.stringify([...mock.kv.entries()]) + JSON.stringify([...mock.sets.entries()].map(([k, v]) => [k, [...v]]));
+  check('Round 2: the server keeps only a hash of the key', mock.keys('mf:agentkey:').length === 1 && !kvAll.includes(agentKey) && !kvAll.includes(agentKey.slice(3)));
+  await shot(mp, '25-member-assistant-key-once');
+
+  const mcp = mcpServer(agentKey);
+  const init = await mcp.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'walkthrough', version: '1' } });
+  mcp.notify('notifications/initialized');
+  check('Round 2 MCP: the real server binary completes the handshake', init.result && init.result.serverInfo && init.result.serverInfo.name === 'macroforge');
+  const listed = ((await mcp.rpc('tools/list')).result.tools || []).map((t) => t.name);
+  check('Round 2 MCP: the reads, plus only the write the member ticked', listed.includes('macroforge_targets') && listed.includes('macroforge_log_workout') && !listed.includes('macroforge_set_targets') && !listed.includes('macroforge_add_to_shopping_list'));
+  const tg = await mcp.tool('macroforge_targets');
+  check('Round 2 MCP: targets are the ones the member’s Coach uses (Coach Dana’s 180 g protein)', !tg.isError && tg.json && tg.json.dailyTargets.protein === 180);
+  const plan = await mcp.tool('macroforge_meal_plan');
+  check('Round 2 MCP: a view the member did not tick says "not shared"', plan.json && plan.json.shared === false && plan.json.missingPermission === 'see_plan');
+  const logged = await mcp.tool('macroforge_log_workout', { title: 'Rowing intervals', exercises: [{ name: 'Row erg', sets: [{ weight: 0, reps: 10 }] }] });
+  check('Round 2 MCP: the assistant logs a workout it was allowed to', !logged.isError && logged.json && logged.json.logged === true);
+  const rowRec = serverCopy().workouts.find((w) => w.title === 'Rowing intervals');
+  check('Round 2: on the server copy, labelled as the assistant', !!rowRec && rowRec.loggedBy.name === 'Claude Desktop (AI assistant)' && rowRec.loggedBy.agent === true);
+  check('Round 2 MCP: every request was POST /api/elite with the key in the body, never in the URL', mcpRequests.length >= 4 && mcpRequests.every((r) => r.method === 'POST' && r.url === '/api/elite' && r.hasKey && r.action.startsWith('agent.')), `${mcpRequests.length} requests`);
+  check('Round 2 MCP: the key and the sync code are not in its log', mcp.stderr().includes('not logged') && !mcp.stderr().includes(agentKey) && !mcp.stderr().includes(memberSyncCode));
+  await closeModal(mp);
+  await mp.reload();
+  await mp.waitForTimeout(2500);
+  ct = await text(mp);
+  check('Round 2: the member’s card names the assistant', ct.includes('New from Claude Desktop (AI assistant): a workout'));
+  await shot(mp, '26-member-new-from-assistant');
+  await mp.getByRole('button', { name: 'Got it' }).click();
+  await tab(mp, 'Train');
+  await mp.waitForTimeout(300);
+  check('Round 2: Train shows it as logged by the assistant', (await text(mp)).includes('Logged by Claude Desktop (AI assistant)'));
+  await openSettings(mp);
+  ct = await text(mp);
+  check('Round 2: the privacy line covers the assistant', ct.includes('Claude Desktop (AI assistant) can see'));
+
+  // the member removes it in the app; the same running MCP server is refused
+  await mp.getByText(/On — linked to Coach Dana/).click();
+  const agentRow = mp.locator('[data-agent-row]');
+  await agentRow.getByRole('button', { name: /Remove/ }).click();
+  await agentRow.getByRole('button', { name: /Tap again/ }).click();
+  await mp.getByText(/None connected/).waitFor();
+  check('Round 2: removed in the app, and gone from the server', mock.keys('mf:agentkey:').length === 0);
+  await shot(mp, '27-member-assistant-removed');
+  await closeModal(mp);
+  await new Promise((r) => setTimeout(r, 20));
+  const refused = await mcp.tool('macroforge_targets');
+  check('Round 2 MCP: after removal the same server is refused, and says why', refused.isError && /removed this assistant/.test(refused.text));
+  const relisted = ((await mcp.rpc('tools/list')).result.tools || []).map((t) => t.name);
+  check('Round 2 MCP: and its write tool is no longer offered', !relisted.includes('macroforge_log_workout'));
+  mcp.close();
+
+  /* ---------- round 2: the Elite admin screen (developer mode only) ---------- */
+  const spare = await elite.handle({ action: 'trainer.create', name: 'Coach Spare' }, { ip: '127.0.0.9' });
+  const ap = await device('admin');
+  await ap.goto(BASE);
+  await skipOnboarding(ap);
+  await openSettings(ap);
+  check('Control: without the developer token there is no Elite admin row', !(await text(ap)).includes('Elite admin'));
+  await closeModal(ap);
+  await ap.goto(BASE + '#admin=' + ADMIN);
+  await ap.reload();
+  await ap.waitForTimeout(800);
+  await openSettings(ap);
+  await ap.getByText('Elite admin').click();
+  await ap.locator('[data-code-row]').first().waitFor();
+  let at = await text(ap);
+  check('Round 2 admin: the codes minted are listed, the member’s as Active', (await ap.locator('[data-code-row]').count()) === 1 && at.includes('Active'));
+  const nf = ap.locator('input[type=number]');
+  await nf.nth(0).fill('2'); await nf.nth(1).fill('30');
+  await ap.getByRole('button', { name: /Make codes/ }).click();
+  await ap.locator('[data-minted-code]').nth(1).waitFor();
+  const newCodes = await ap.locator('[data-minted-code]').allInnerTexts();
+  await ap.waitForTimeout(500);
+  const rowsText = (await ap.locator('[data-code-row]').allInnerTexts()).join('\n');
+  check('Round 2 admin: mint shows 2 codes once; the list has 3 rows and never a plaintext code', newCodes.length === 2 && newCodes.every((c) => /^EL-/.test(c)) && (await ap.locator('[data-code-row]').count()) === 3 && !/EL-/.test(rowsText) && (rowsText.match(/Not used yet/g) || []).length === 2);
+  await shot(ap, '28-admin-codes');
+  const activeRow = ap.locator('[data-code-row]', { hasText: 'Active' });
+  await activeRow.getByRole('button', { name: /Pause/ }).click();
+  await ap.locator('[data-code-row]', { hasText: 'Paused' }).waitFor();
+  const paused1 = await elite.handle({ action: 'member.status', code: memberSyncCode });
+  check('Round 2 admin: Pause pauses the member’s Elite', paused1.body.elite.active === false && paused1.body.elite.paused === true);
+  await ap.locator('[data-code-row]', { hasText: 'Paused' }).getByRole('button', { name: /Resume/ }).click();
+  await ap.locator('[data-code-row]', { hasText: 'Active' }).waitFor();
+  const resumed1 = await elite.handle({ action: 'member.status', code: memberSyncCode });
+  check('Round 2 admin: Resume brings it back, still open-ended', resumed1.body.elite.active === true && resumed1.body.elite.until === null);
+  at = await text(ap);
+  check('Round 2 admin: trainers listed with client counts', at.includes('Coach Dana') && at.includes('1 client ·') && at.includes('Coach Spare') && at.includes('0 clients'));
+  const spareRow = ap.locator(`[data-trainer-row="${spare.body.trainer.code}"]`);
+  await spareRow.getByRole('button', { name: /Remove/ }).click();
+  await spareRow.getByRole('button', { name: /Tap again/ }).click();
+  await spareRow.waitFor({ state: 'detached' });
+  check('Round 2 admin: Remove deletes that trainer, and only him', mock.keys('mf:trainer:').length === 1 && (await ap.locator('[data-trainer-row]').count()) === 1);
+  await shot(ap, '29-admin-trainers');
+  await ap.context().close();
 
   /* ---------- privacy copy with a trainer linked ---------- */
   await openSettings(mp);
@@ -367,6 +643,7 @@ try {
   check('walk-through completed without a stuck step', false, String(e && e.message || e).split('\n')[0]);
 }
 await browser.close();
+httpApi.close();
 console.log('\nAPI calls:'); console.log(apiLog.join('\n'));
 console.log('\nPage errors:', errors.length ? '\n' + errors.join('\n') : 'none');
 const failed = results.filter((r) => !r.ok).length;

@@ -2,7 +2,7 @@
 
 Round 1 (branch `elite`) built Stages 1 and 2 on 7 Dec 2026 against the decisions in `ROADMAP.md` ("Elite and the trainer side — decided 7 Dec 2026"). It is live (main 98b4ed2).
 
-Round 2 (branch `elite-2`, from main 030e3e7) builds the rest: trainer edits, notifying the member, Stage 3 (AI assistants), the admin screen and the abuse limits. **Round 2 is not deployed.**
+Round 2 (branch `elite-2`, from main 030e3e7) builds the rest: trainer edits, notifying the member, Stage 3 (AI assistants), the admin screen and the abuse limits. An independent review of both rounds then found two important and four minor defects, all fixed in e43b70f (see "Independent adversarial review (both rounds)"). **Round 2 is not deployed.**
 
 Billing is not built: there is no checkout, no Stripe and no price anywhere in the app.
 
@@ -17,7 +17,9 @@ Billing is not built: there is no checkout, no Stripe and no price anywhere in t
 | e906327 | Round 2 screens: trainer edit and remove, "New from" card, push sign-up, AI assistants, Elite admin |
 | a66ec17 | Round 2: the MCP server moved onto assistant keys, with scoped write tools, tests and README |
 | 7a563bd | Round 2: two test gaps found by the mutation run, and the admin note on Resume |
-| (this commit) | Round 2 browser checks, this record, and the Elite admin row's wording |
+| 9925590 | Round 2 browser checks, this record, and the Elite admin row's wording |
+| e43b70f | Fixes from the independent review of both rounds, each with a test |
+| (this commit) | This record, updated for the fixes |
 
 ---
 
@@ -47,7 +49,7 @@ Billing is not built: there is no checkout, no Stripe and no price anywhere in t
   - Targets, goals and notes go into a new synced store, `assignments`, as `{id, kind, data, by:{trainerId,name}, at}`. They are never written into `settings`.
   - A trainer removes only his own assignments. The record stays, marked `removed: {trainerId, name, at}`, so the change is recorded; it is never shown or used again.
 - **Backward compatibility.**
-  - When a push's base equals the stored rev, `api/sync.js` POST carries over any top-level key the stored copy has and the push lacks (`carryOver` in `api/_sync-core.js`). An old cached app cannot wipe `assignments`.
+  - When a push's base equals the stored rev, `api/sync.js` POST carries over any top-level key the stored copy has and the push lacks (`carryOver` in `api/_sync-core.js`). An old cached app cannot wipe `assignments`. Since e43b70f the stored copy is read only when the push lacks one of the keys a current app sends (`PUSH_KEYS`: `settings` plus `SYNC_STORES`), so a current app's push costs no read.
   - An updated app whose saved snapshot predates `assignments` pulls the whole copy once before pushing (`planPull` / `shouldMerge` in `src/lib/sync.ts`).
 - **Trainer reads.** A scoped summary, never the raw copy (`summarizeMember` in `src/lib/elite.js`), covering:
   - today's intake against the targets in force
@@ -116,7 +118,7 @@ Billing is not built: there is no checkout, no Stripe and no price anywhere in t
   - A subscription POST without a code takes the device off any member's set. A DELETE does the same. Sync DELETE (`endMember`) strips the member from every subscription of theirs and deletes the set; the devices' meal reminders stay.
   - The client re-sends only when its registration changes (`mf2_pushMember`). A device that never had Elite sends exactly what it sent before.
   - Trainer and assistant adds and edits push; removals and refused writes do not. At most one push per member per 10 minutes (`SET mf:pushq:<h> NX EX 600`).
-  - The text is title "MacroForge" with a body of `<name>` plus one of: "added a workout to MacroForge", "updated a workout in MacroForge", "added to your shopping list in MacroForge", "set new targets in MacroForge", "added a goal in MacroForge", "left you a note in MacroForge". It never carries a food, a number or a note.
+  - The text is title "MacroForge" with a body of "Your trainer" or "Your AI assistant" plus one of: "added a workout to MacroForge", "updated a workout in MacroForge", "added to your shopping list in MacroForge", "set new targets in MacroForge", "added a goal in MacroForge", "left you a note in MacroForge". It never carries a typed name (since e43b70f; it used to start with the trainer's name), a food, a number or a note. The in-app card still names the person.
   - It uses `web-push` and the VAPID variables `api/push/tick.js` already uses (`api/_push.js`, which the tick now imports its default subject from). There are no new variables, a 5-second timeout, and a subscription the browser dropped (404/410) is pruned. A failed or throwing push never fails the write.
 
 **3. Stage 3: AI assistants on the link model**
@@ -126,7 +128,7 @@ Billing is not built: there is no checkout, no Stripe and no price anywhere in t
   - The scopes are the trainer's six plus two views a trainer can never be given: `see_plan` (the plan, foods named) and `see_groceries` (the shopping list and pantry).
   - The key is `AK-` plus seven groups of four (140 bits), shown once. The server keeps its SHA-256 hash (`mf:agentkey:<hash>`) and a link record `{kind:'agent', memberKey, agentId, name, scopes, keyHash, created}` in its own set, `mf:links:a:<h>`, so trainer counts are unchanged.
   - Limits: 3 assistants per member and 10 keys a day. Remove works through `member.unlink`, and `endMember` ends them too.
-- **Gates.** `linkGate(link, actor, scope)` holds the rules for both kinds: Elite active, then scope. `trainerGate` (trainer key plus client id, which refuses an assistant's link) and `agentGate` (the key names exactly one link) both end in it.
+- **Gates.** `linkGate(link, actor, scope)` holds the rules for both kinds: the link still in the member's set (`mf:links:m:<h>` or `mf:links:a:<h>`, since e43b70f), Elite active, then scope. `trainerGate` (trainer key plus client id, which refuses an assistant's link) and `agentGate` (the key names exactly one link) both end in it.
 - **`agent.summary`.** The same scoped `summarizeMember`, over a window of 7–90 days (default 30; the MCP server asks for 60). It adds the plan (`today−7` to `today+13`) and the lists only with their scopes. It also carries the app's adaptive TDEE (`computeTdee`, pinned to `engine.ts`) when food and weight are both shared. A trainer's summary does not carry the TDEE, because it averages 28 days of intake, longer than his 14-day view.
 - **Writes.** With the matching scope ticked, an assistant uses the same write implementations as a trainer (`agent.logWorkout`, `agent.addShopping`, `agent.assign` and their edit and remove), labelled `"<name> (AI assistant)"` with `agent: true`, under the same compare-and-set, size budget and shared 60-a-day cap.
 - **Read limit.** 500 summaries per link per day, for trainers (`trainer.client`) and assistants alike.
@@ -149,7 +151,7 @@ Billing is not built: there is no checkout, no Stripe and no price anywhere in t
   - Resume clears it. A record that ended on its date, or one paused the round-1 way, comes back open-ended.
 - **Trainers** with client counts, and Remove.
 
-**5. Abuse limit.** At most 100 new trainer accounts a day across everyone (`mf:eliteq:tcreate:all:<day>`), checked after the per-address limit of 5.
+**5. Abuse limit.** At most 100 new trainer accounts a day across everyone (`mf:eliteq:tcreate:all:<day>`), checked after the per-address limit of 5. Since e43b70f the per-address limit counts an IPv6 address by its /64 (`addressBucket`), so one connection's addresses share one 5.
 
 ---
 
@@ -188,7 +190,7 @@ Round 2, all in `test/elite-round2.test.ts` unless marked:
 | Edit reaches a device, races | an edit reaches an untouched device, and survives a device push racing the write (CAS retry) |
 | His correction lists | his own workouts and his own unticked items only; a ticked item and another trainer's are absent; control: without the scopes the lists are absent |
 | Subscribe keeps the hash only | stores `syncKeyOf(code)`, never the code; per-member set; moving to another code leaves the old set; no code means no member; response unchanged without a code |
-| Push text | who and kind only; the note "Eat 2 lb of salmon, 1800 kcal" leaks none of "salmon", "1800", "2 lb"; only that member's devices; throttle key set with `NX` and 600 seconds |
+| Push text | "Your trainer" and the kind of change only; the note "Eat 2 lb of salmon, 1800 kcal" from "Coach Dana" leaks none of "salmon", "1800", "2 lb", "Dana"; only that member's devices; throttle key set with `NX` and 600 seconds |
 | Throttle | a second change inside 10 minutes sends nothing; after the window it sends again |
 | What does not push | a removal, a 403 at the gate, and a 404 inside the compare-and-set send nothing; control: an allowed write in the same state sends |
 | Push failure | a failing and a throwing push never fail the write; a 'gone' subscription is pruned |
@@ -208,6 +210,19 @@ Round 2, all in `test/elite-round2.test.ts` unless marked:
 | MCP (`mcp/test/`) | `e2e`: the real server code on a real port, `server.js` spawned and driven by the MCP SDK client through a key made, read with, written with, removed and refused; every request a `POST /api/elite` with the key in the body; key and sync code in neither results nor stderr (control: stderr was captured). `tools`: reads say "not shared" without their scope, writes are listed and allowed only with theirs, numbers equal the app's. `client`: key in the body, never the URL; `redirect:'manual'`; timeouts; no body quoted on a parse error. `config`: sync code refused, key normalised, https only. `redact`: `AK-` keys in every form |
 
 ### Commands and results
+
+Review fixes (e43b70f), run on 7 Dec 2026 in the `elite-2` worktree:
+
+| Command | Result |
+|---|---|
+| `npx vitest run` | **278 passed, 13 files.** Adds `test/elite-review-fixes.test.ts` (15). Three expectations in `elite-round2` changed from "Coach Dana …" to "Your trainer …" (fix 4), and its leak list now includes the name. |
+| `cd mcp && npx vitest run` | **82 passed, 6 files** (`tools` 17, one new). |
+| `npx tsc --noEmit -p .` | **11 errors, the same pre-existing 11.** None in a file this round touched. |
+| `npx vite build` | **Passes.** Main chunk 364.81 kB (107.05 kB gzip) and Elite chunk 51.49 kB (13.45 kB gzip), both as at 9925590. |
+| Functions | **12**, unchanged. No new file under `api/` that Vercel would make a function. |
+| Browser walkthrough | **82 passed, 0 failed.** The `/api/**` answers come from the real server code imported fresh by the walkthrough, so this ran against the fixed code. |
+| The new tests against 9925590 | **13 of 15 fail.** The two that pass are the controls (a re-save with no removal still updates; an old app's push still reads and carries over). Run by putting 9925590's `api/_elite-core.js`, `api/sync.js`, `api/_sync-core.js` and `src/lib/elite.js` in place, then restoring the fixed files and checking them by SHA-256. |
+| The new MCP test against 9925590's `mcp/lib/tools.js` | **Fails** (no `textIsData`); passes on the fixed file. |
 
 Round 2, run on 7 Dec 2026 in the `elite-2` worktree:
 
@@ -379,17 +394,33 @@ Every confirmed finding was fixed in 4f1eb2b with a test. Those tests fail on th
 | — | Suspicions, also fixed: a lost redeem response, refusals refunded, a stale open app, a phone clock behind the server's, the chat's "stays on this device" note | Fixed |
 | — | Suspicion: `trainer.create` can be repeated by changing IP address; `admin.listTrainers` reads trainers one by one | Round 2 added the global cap of 100 a day; `admin.listTrainers` still reads one by one |
 
-**Round 2 has had no independent review yet.** As agreed, one reviewer reads the whole Elite diff (both rounds) next. The mutation run above is not a review: it tests the tests.
+## Independent adversarial review (both rounds)
+
+One reviewer read the whole Elite diff (67debe1..elite-2 at 9925590) and confirmed its two important findings with probes. All six findings, and one small note, were fixed in e43b70f. Each fix has a test in `test/elite-review-fixes.test.ts` (or `mcp/test/tools.test.js`) that fails on 9925590 and passes on e43b70f. This was the only review round, and the fixes themselves have not been reviewed independently.
+
+| # | Finding (severity as reported) | Fix | Test |
+|---|---|---|---|
+| 1 | Important: a re-save of a trainer link racing an unlink (or the losing tap of two) wrote the record back after `removeLink`, outside the member's and trainer's sets. `trainerGate` trusted the record alone, so the trainer kept access with the new scopes while the member saw no link, and `endMember` never found it | (a) The update is a compare-and-set, `LINK_UPDATE_LUA`: write only while the pair key names this link and the link is in `mf:links:m:<h>`, otherwise 409. `removeLink` now deletes the record last. (b) Every gate, trainer and assistant, also requires the link in the member's set (`SISMEMBER`), so a stray record grants nothing. `trainer.unlink` on such a record clears it and answers 404 | The removal is run between the read and the write in both paths; the race is shown to have fired; the answer is 409, the record is gone and `trainer.client` is 404. A record taken out of the sets, and one planted from nothing: every trainer action is 401 or 404 and the synced copy is unchanged. The same for an assistant on `agent.summary` and all seven writes |
+| 2 | Important: `assign` counted every non-removed assignment toward the 300, including those from unlinked trainers and assistants, which the member cannot dismiss | Only records from someone linked now count. On each new assignment the others are **dropped**, not turned into removed records, since they are never shown or used. A record newer than the write's own read (one minute's grace for clocks) is kept, whoever made it, in case its link was made meanwhile | 300 notes from A; while A is linked, B gets 409 (control); after A is unlinked, B gets 200 and none of A's are left. A record from an unknown actor dated after the read is kept |
+| 3 | Minor: 20 IPv6 addresses could use up the global 100 trainer accounts a day | The per-address limit counts IPv6 by its /64 and an IPv4-mapped address as its IPv4 address (`addressBucket`); IPv4 stays per full address; anything unparseable is counted as written | Five from one /64, then the sixth written in full form is 429; another /64 is 200 (control). Five from one IPv4, then the mapped form is 429; the next address is 200. A unit table of written forms |
+| 4 | Minor: the trainer's free-text name showed on lock screens | "Your trainer …" or "Your AI assistant …"; the in-app card keeps the name | Trainer named "Dana Q. Private" and an assistant named "Sam's Claude": the two bodies are exact and no typed word appears in any payload |
+| 5 | Minor: many small shopping adds could bloat the synced copy | At most 60 shopping items per link per day, counted per item (`LIMITS.shoppingItemsPerDay`, `mf:eliteq:titems:<link>:<day>`). A call that would pass 60 is refused whole, says how many are left, and spends no daily change; a write that fails after counting gives its items back | 30 + 25 pass; 10 is 429 "5 more today" with nothing added; 5 passes; 1 is 429; three changes spent. Control: another link has its own 60; the next day starts again |
+| 6 | Minor cost: every push read the whole stored copy before its compare-and-set | The read happens only when the push lacks one of `PUSH_KEYS` (`settings` plus `SYNC_STORES`, held equal by a test), i.e. an old app | A current app's push makes no `GET` of the data key. Control: an old app's push without `assignments` still reads it and keeps the trainer's note |
+| — | Small: trainer-written names and titles reach an assistant unmarked | `macroforge_status`, `_targets`, `_training_log`, `_meal_plan` and `_grocery_list` carry `textIsData` and say it in their descriptions; the server instructions say it too | The five results and descriptions carry it; a hostile grocery name comes back as data |
+
+**Behaviour change from fix 2:** an unlinked trainer's or assistant's targets, goals and notes are deleted from the synced copy the next time anyone linked assigns something. Before, they stayed, hidden, and came back if the same trainer was linked again. Now they come back only if no assignment happened in between.
+
+**The mock:** `test/redis-mock.ts` gained `SISMEMBER`, `INCRBY` and `DECRBY`, and its `EVAL` now recognises two scripts by their exact text (`CAS_LUA` and `LINK_UPDATE_LUA`), each run as a line-for-line JS copy. Any other script still throws.
 
 ---
 
 ## Not done, and not verified
 
-- **Nothing has run against real Upstash, the real Anthropic API, or a real push service.** The Lua compare-and-set is emulated in the mock; the script is unchanged from `main`'s. Not yet observed live:
+- **Nothing has run against real Upstash, the real Anthropic API, or a real push service.** The Lua compare-and-set is emulated in the mock; the script is unchanged from `main`'s. **`LINK_UPDATE_LUA` (e43b70f) is new and has only run as the mock's JS copy**; that real Redis treats a missing pair key as `false` (so the script returns 0) is from the Lua-to-Redis conversion rules, not from a run. Not yet observed live:
   - **Prompt caching**, e.g. `cache_read_input_tokens > 0` on a second message.
   - **How the model behaves under a hostile trainer note.** The structure is tested; the model's obedience to it is not.
   - **A real Web Push arriving.** No push was sent to any device. `api/_push.js` (`web-push` with `TTL 3600` and `timeout 5000`, and 404/410 mapped to 'gone') is not exercised by any test; the tests replace the send. Whether iOS and Android show the lock-screen text as written is unverified.
-  - **Upstash's replies** to `SMEMBERS`, `HMGET`, `SREM` and `SET … NX EX` in the shapes the code expects. The mock speaks the shapes `api/_store.js` documents.
+  - **Upstash's replies** to `SMEMBERS`, `HMGET`, `SREM`, `SET … NX EX`, and since e43b70f `SISMEMBER`, `INCRBY` and `DECRBY`, in the shapes the code expects. The mock speaks the shapes `api/_store.js` documents. The code reads each counter and `SISMEMBER` through `Number()`, so a numeric string would work as well as an integer.
 - **The push registration in the browser is not exercised.** The walkthrough blocks service workers, so the App effect that re-sends the subscription with the sync code (`mf2_pushMember`) has run in no test. It was checked by reading against what Meals & reminders sends (same meals, nudge and shopping defaults; a mismatch there was found and fixed before commit) and through the server-side handler tests.
   - If the very first registration races the render that turns reminders on, the app re-sends on the next load. This is designed, not observed.
 - **The MCP server has not been run in Claude Desktop or Claude Code.** It is tested against the MCP SDK's reference client (`e2e`) and the walkthrough's raw JSON-RPC driver. The README's `claude mcp add` line was not run, because that would change a real configuration.
@@ -399,6 +430,8 @@ Every confirmed finding was fixed in 4f1eb2b with a test. Those tests fail on th
   - Codes minted before `mf:elitecodes` existed are not in the admin list. Pause those with `eliteCode` (the API call below).
   - No limit on Elite status checks.
   - No IndexedDB version bump. `mf2_assignments` is a new key in the one key-value store, so there is nothing to migrate.
+  - `endMember` still walks only the member's sets, so a link record left outside them would not be deleted. Since e43b70f none can be made by the update race, and any that existed would grant nothing. Round 2 is not deployed, so none exist in production.
+  - The review fixes (e43b70f) have had no independent review of their own.
 - **Copy not changed:** `landing.html` and the signup email (`api/signup.js`) were left alone, as the brief said not to touch email and signup code.
 - **The "New from" stamp is per device.** Dismissing on one device does not dismiss on another. That is what "kept on the device" means, but it may not be what a member expects.
 
@@ -415,7 +448,8 @@ Every confirmed finding was fixed in 4f1eb2b with a test. Those tests fail on th
   - `mf:agentkey:<hash>`
   - `mf:subs:m:<h>` (a member's push subscriptions)
   - `mf:pushq:<h>` (10-minute throttle, expires)
-  - counters `mf:eliteq:read:*` and `mf:eliteq:tcreate:all:*`
+  - counters `mf:eliteq:read:*` and `mf:eliteq:tcreate:all:*`, and since e43b70f `mf:eliteq:titems:*` (shopping items per link per day)
+  - a second Lua script, `LINK_UPDATE_LUA`, sent with `EVAL` (no `SCRIPT LOAD` needed)
 
   Subscriptions in the existing `mf:subs` hash may now carry `member: <h>`. Counters expire after two days.
 - **12 functions,** unchanged from main.
@@ -449,7 +483,7 @@ Round 2:
 
 6. **AI assistants are Elite only.** This was the lead's default. Assistants pause when Elite pauses.
 7. **Assistants may be given the plan and the shopping list and pantry, with foods named.** A trainer cannot be given either. Both are unticked until the member ticks them, and the privacy sentence names them.
-8. **The lock-screen text** is "<name> added a workout to MacroForge" (and five similar lines, listed above). It names the trainer or assistant and the kind of change, nothing else. Removals do not notify.
+8. **The lock-screen text** is "Your trainer added a workout to MacroForge" or "Your AI assistant …" (and five similar lines, listed above). It says which kind of sender and which kind of change, never a typed name (changed in e43b70f after the review). Removals do not notify.
 9. **At most one push per member per 10 minutes.** Later changes in the window arrive silently through sync and still appear on the "New from" card.
 10. **A trainer can see which of his own shopping items the member has not ticked yet.** It is needed to let him remove only unticked ones, and the permission's description says so.
 11. **Admin Resume.** A paused code keeps its end date. Resume on a code that ended on its date makes it open-ended, as round-1 restore did. The alternative is to mint a new code.
@@ -458,7 +492,9 @@ Round 2:
 14. **New limits** (all in `LIMITS` in `src/lib/elite.js`):
     - 500 summaries per link per day (trainers and assistants)
     - 3 assistants per member and 10 assistant keys a day
-    - 100 new trainer accounts a day across everyone, on top of 5 per address
+    - 100 new trainer accounts a day across everyone, on top of 5 per address (an IPv6 /64 counts as one address)
+    - 60 shopping items per link per day, counted per item (e43b70f)
     - an assistant's plan and list views carry at most 300 items each
     - its summary window is 7–90 days
-    - round 1's limits stand: 3 trainers per member, 200 clients per trainer, 60 changes a day per link (now shared with assistants), trainer data at most 60% of a synced copy, 300 active assignments, 10 code tries and 30 lookups a day, 40 chat messages a day
+    - round 1's limits stand: 3 trainers per member, 200 clients per trainer, 60 changes a day per link (now shared with assistants), trainer data at most 60% of a synced copy, 300 active assignments (since e43b70f, from people linked now), 10 code tries and 30 lookups a day, 40 chat messages a day
+15. **An unlinked trainer's or assistant's assignments are deleted on the next assignment** (review fix 2, my call, as the brief allowed). The alternative was to turn them into removed records, which keeps a trace but fills the 50 kept removal records with someone else's history. The cost of deleting: if the same trainer is linked again later, his old targets, goals and notes are gone, unless no one linked assigned anything in between.

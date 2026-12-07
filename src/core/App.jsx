@@ -25,7 +25,7 @@ import { generatePlan, takeFromPantry, returnToPantry, reconcileTaken, recipeCon
 import { remainingGap } from '../lib/pyramid';
 import { DEFAULT_MEALS, DEFAULT_SHOPPING, addMeal, kindForTime, migrateMeals, minutesOf, slotsOf, dueMealReminders, dueNudges, dueShoppingReminder, fireKey } from '../lib/reminders';
 import { makeSyncCode, normSyncCode, threeWayMerge, joinMerge, payloadsEqual, planPull, shouldMerge, SYNC_STORES } from '../lib/sync';
-import { resolveTargets, describeAccess } from '../lib/elite.js';
+import { resolveTargets, describeAccess, memberStamp } from '../lib/elite.js';
 import { makeStarterLibrary, upgradeStarterLibrary, mergeStarterLibrary, STARTER_FOODS, STARTER_RECIPES } from '../lib/starter';
 import { trackOnce, trackDaily, hasFired } from '../lib/track';
 import { storage } from '../storage';
@@ -1450,7 +1450,7 @@ function TrainView({ workouts, setWorkouts, routines, setRoutines, unit, setUnit
 }
 
 /* ---------------- COACH ---------------- */
-function GoalWizard({ open, onClose, settings, setSettings, seedTdee }) {
+function GoalWizard({ open, onClose, settings, setSettings, seedTdee, stamp = () => new Date().toISOString() }) {
   const p = settings.profile || {};
   const [sex, setSex] = useState(p.sex || 'male');
   const [age, setAge] = useState(p.age || '');
@@ -1470,7 +1470,7 @@ function GoalWizard({ open, onClose, settings, setSettings, seedTdee }) {
       coach: { goalType, rate },
       goalMode: 'coached',
       goals: { protein: String(sugg.protein), carbs: String(sugg.carbs), fat: String(sugg.fat) },
-      goalsAt: new Date().toISOString(), // the member's own choice: newer than any trainer target so far
+      goalsAt: stamp(), // the member's own choice: newer than any trainer target so far
     }));
     onClose();
   };
@@ -1594,11 +1594,13 @@ function CoachView({ settings, setSettings, log, workouts, weights, setWeights, 
   const prs = useMemo(() => { const m = {}; workouts.forEach((w) => (w.exercises || []).forEach((ex) => { const nm = (ex.name || '').trim(); if (!nm) return; const best = (ex.sets || []).reduce((b, st) => Math.max(b, e1rm(st.weight, st.reps)), 0); if (best > 0) m[nm] = Math.max(m[nm] || 0, best); })); return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 5); }, [workouts]);
   const applyTargets = () => {
     if (!sugg) return;
-    setSettings((s) => ({ ...s, goalMode: 'coached', goals: { protein: String(sugg.protein), carbs: String(sugg.carbs), fat: String(sugg.fat) }, goalsAt: new Date().toISOString() }));
+    setSettings((s) => ({ ...s, goalMode: 'coached', goals: { protein: String(sugg.protein), carbs: String(sugg.carbs), fat: String(sugg.fat) }, goalsAt: stamp() }));
   };
   /* editing a target is the member overriding: start from what is on screen
-     (the trainer's numbers, if those are in force) and stamp it newest */
-  const set = (k, v) => setSettings((s) => ({ ...s, goalMode: 'manual', goals: { ...(trainerTargets ? goals : s.goals), [k]: v }, goalsAt: new Date().toISOString() }));
+     (the trainer's numbers, if those are in force) and stamp it newest, even
+     if this phone's clock is behind the server's (memberStamp) */
+  const stamp = () => memberStamp(assignments);
+  const set = (k, v) => setSettings((s) => ({ ...s, goalMode: 'manual', goals: { ...(trainerTargets ? goals : s.goals), [k]: v }, goalsAt: stamp() }));
   const followTrainer = () => setSettings((s) => ({ ...s, goalsAt: null }));
   const dismissAssignment = (id) => setAssignments((as) => as.filter((a) => a.id !== id));
   return (
@@ -1736,7 +1738,7 @@ function CoachView({ settings, setSettings, log, workouts, weights, setWeights, 
           <div className="text-xs mt-3 pt-3" style={{ borderTop: `1px solid ${T.border}`, color: T.faint }}>Epley estimate (weight × (1 + reps/30)) from your heaviest sets.</div>
         </Card>
       )}
-      <GoalWizard open={wizard} onClose={() => setWizard(false)} settings={settings} setSettings={setSettings} seedTdee={tdee.ok ? tdee.tdee : 0} />
+      <GoalWizard open={wizard} onClose={() => setWizard(false)} settings={settings} setSettings={setSettings} seedTdee={tdee.ok ? tdee.tdee : 0} stamp={stamp} />
     </div>
   );
 }
@@ -3010,10 +3012,21 @@ export default function App() {
       return next;
     } catch { return null; }
   };
+  /* A member's other devices learn about Elite from what sync brings them: a
+     device holding anything a trainer made asks too. A member who never used
+     Elite has none of that, so they still never make this call. */
+  const hasTrainerData = assignments.length > 0 || workouts.some((w) => w && w.loggedBy) || groceries.some((g) => g && g.source === 'trainer');
+  const eliteKnown = !!(elite && (elite.active || (elite.links || []).length || elite.since));
+  const eliteAsked = useRef(0);
   useEffect(() => {
-    if (!ready || !syncMeta?.code || !elite) return;
-    if (elite.active || (elite.links || []).length || elite.since) refreshElite();
-  }, [ready, syncMeta?.code]);
+    if (!ready || !syncMeta?.code || !(eliteKnown || hasTrainerData)) return;
+    const ask = () => { eliteAsked.current = Date.now(); refreshElite(); };
+    ask();
+    // an open app hears about a lapse or an unlink when it comes back to the foreground
+    const onVis = () => { if (document.visibilityState === 'visible' && Date.now() - eliteAsked.current > 10 * 60 * 1000) ask(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [ready, syncMeta?.code, eliteKnown || hasTrainerData]);
   const exportData = () => {
     try {
       const blob = new Blob([JSON.stringify({ app: 'MacroForge', version: 3, exportedAt: new Date().toISOString(), settings, foods, recipes, log, plan, groceries, pantry, water, workouts, routines, weights, assignments }, null, 2)], { type: 'application/json' });
@@ -3030,6 +3043,8 @@ export default function App() {
     setSettings(DEFAULT_SETTINGS); setFoods([]); setRecipes([]); setLog([]); setPlan([]); setGroceries([]);
     setPantry([]); setWater([]); setUnknownScans([]); setWorkouts([]); setRoutines([]); setWeights([]);
     setAssignments([]); setChatLog([]);
+    // the trainer key opens every client's data: "erases everything" includes it
+    setTrainerAcct(null); setEliteState(null);
     setSeedState(''); setSeedVersion(0); setOnboarded(false); // a true fresh start, onboarding included
   };
   const tabs = [

@@ -36,11 +36,17 @@ export const LIMITS = {
   linksPerMember: 3,
   clientsPerTrainer: 200,
   assignments: 300,
+  removedAssignmentsKept: 50, // a trainer's removals stay as records of who removed what, newest 50
   shoppingPerCall: 30,
   exercises: 20,
   setsPerExercise: 20,
   chatPerDay: 40,
+  trainerWritesPerDay: 60, // per client link
+  trainerShareOfSync: 0.6, // trainer writes stop once the member's synced copy is 60% full, so the member's own sync is never the one refused
 };
+/* The lowest daily calories MacroForge's own coach ever suggests (engine.ts
+   suggestMacros); a trainer's targets are held to the same floor. */
+export const TARGET_KCAL_MIN = 1200;
 
 /* ---- codes ---- */
 const ALPHABET = 'ABCDEFGHJKMNPQRSTVWXYZ0123456789'; // the sync code's alphabet: no I/L/O/U
@@ -48,7 +54,9 @@ const ALPHABET = 'ABCDEFGHJKMNPQRSTVWXYZ0123456789'; // the sync code's alphabet
 function normGroups(input, prefix, groups) {
   const want = groups.reduce((a, b) => a + b, 0);
   let raw = String(input || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (raw.startsWith(prefix)) raw = raw.slice(prefix.length);
+  // strip the prefix only when the length says it is there: a code typed
+  // without its prefix can itself start with the prefix's letters
+  if (raw.length === want + prefix.length && raw.startsWith(prefix)) raw = raw.slice(prefix.length);
   raw = raw.replace(/O/g, '0').replace(/[IL]/g, '1').replace(/U/g, 'V');
   if (raw.length !== want || [...raw].some((c) => !ALPHABET.includes(c))) return null;
   const parts = []; let i = 0;
@@ -70,11 +78,18 @@ export function formatCode(bytes, prefix, groups) {
 }
 
 /* ---- text and numbers from the other side are never trusted ---- */
-/* control characters, zero-width characters, line/paragraph separators and
-   the bidirectional overrides that can make a name read backwards */
+/* Characters a reader cannot see. Trainer text is shown to members and is
+   quoted to the coach model, so nothing in it may be invisible: control
+   characters, every Unicode format character (zero-width, bidi overrides,
+   word joiners, soft hyphen, the tag block that can spell hidden text),
+   line/paragraph separators, variation selectors and the blank fillers. */
+const FORMAT_CHAR = /\p{Cf}/u;
 const isHiddenChar = (ch) => {
-  const n = ch.charCodeAt(0);
-  return n <= 0x1f || n === 0x7f || (n >= 0x200b && n <= 0x200f) || (n >= 0x2028 && n <= 0x202e) || (n >= 0x2066 && n <= 0x2069) || n === 0xfeff;
+  const n = ch.codePointAt(0);
+  return n <= 0x1f || (n >= 0x7f && n <= 0x9f) || FORMAT_CHAR.test(ch)
+    || n === 0x2028 || n === 0x2029 || n === 0x034f || n === 0x115f || n === 0x1160 || n === 0x17b4 || n === 0x17b5
+    || (n >= 0x180b && n <= 0x180f) || n === 0x3164 || (n >= 0xfe00 && n <= 0xfe0f) || n === 0xffa0
+    || (n >= 0xe0000 && n <= 0xe0fff);
 };
 export function cleanText(v, max) {
   return Array.from(String(v == null ? '' : v), (ch) => (isHiddenChar(ch) ? ' ' : ch)).join('')
@@ -88,7 +103,13 @@ const clampNum = (v, lo, hi) => {
   return Math.min(hi, Math.max(lo, n));
 };
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-export const isIsoDate = (s) => typeof s === 'string' && ISO_DATE.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`));
+/* a real calendar date: 2026-02-31 parses in some engines, so round-trip it */
+export const isIsoDate = (s) => {
+  if (typeof s !== 'string' || !ISO_DATE.test(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return Number.isFinite(dt.getTime()) && dt.toISOString().slice(0, 10) === s;
+};
 
 /** A workout as a trainer may send it. Returns null when nothing usable is left. */
 export function sanitizeWorkout(input) {
@@ -146,12 +167,24 @@ export function sanitizeAssignment(kind, data) {
 /* ---- the Coach: whose targets are in force ---- */
 const atOf = (x) => { const t = Date.parse(x || ''); return Number.isFinite(t) ? t : 0; };
 
-/** Assignments from trainers the member is currently linked to, newest first. */
+/** Assignments from trainers the member is currently linked to, newest first.
+ *  A record the trainer removed stays (it says who removed it and when) but is
+ *  never active. */
 export function activeAssignments(assignments, linkedTrainerIds) {
   const ids = new Set(linkedTrainerIds || []);
   return (Array.isArray(assignments) ? assignments : [])
-    .filter((a) => a && a.by && ids.has(a.by.trainerId))
+    .filter((a) => a && a.by && !a.removed && ids.has(a.by.trainerId))
     .sort((a, b) => atOf(b.at) - atOf(a.at));
+}
+
+/** The time to stamp on the member's own target edit: now, or just after the
+ *  newest trainer targets the device knows of if the phone's clock is behind
+ *  the server's, so the member's edit always wins as the newest. */
+export function memberStamp(assignments, now = Date.now()) {
+  const newest = (Array.isArray(assignments) ? assignments : [])
+    .filter((a) => a && a.kind === 'targets' && !a.removed)
+    .reduce((m, a) => Math.max(m, atOf(a.at)), 0);
+  return new Date(Math.max(now, newest + 1000)).toISOString();
 }
 
 /** Which daily targets apply. Only an Elite member with a linked trainer can
@@ -168,26 +201,29 @@ export function resolveTargets({ settings, assignments, eliteActive, linkedTrain
   return { goals, source: 'trainer', trainer: t };
 }
 
-/** One plain sentence saying what linked trainers can see and change. */
+/** Plain sentences saying what each linked trainer can see and change: one
+ *  per trainer, so a trainer is never described with another's permissions. */
 export function describeAccess(links) {
   const list = (Array.isArray(links) ? links : []).filter((l) => l && l.trainer);
   if (!list.length) return '';
-  const names = list.map((l) => l.trainer.name || 'Your trainer');
-  const who = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-  const scopes = new Set(list.flatMap((l) => l.scopes || []));
-  const see = [];
-  if (scopes.has('see_food')) see.push('your daily food totals and targets');
-  if (scopes.has('see_weight')) see.push('your weigh-ins');
-  if (scopes.has('see_training')) see.push('your workouts');
-  const change = [];
-  if (scopes.has('log_workouts')) change.push('log workouts');
-  if (scopes.has('add_shopping')) change.push('add to your shopping list');
-  if (scopes.has('set_targets')) change.push('set targets, goals and notes');
   const join = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
-  const parts = [];
-  parts.push(see.length ? `${who} can see ${join(see)}` : `${who} can’t see any of your data`);
-  if (change.length) parts.push(`can ${join(change)}`);
-  return `${parts.join(', and ')}. Not the foods you log.`;
+  const clause = (l) => {
+    const who = l.trainer.name || 'Your trainer';
+    const scopes = new Set(l.scopes || []);
+    const see = [];
+    if (scopes.has('see_food')) see.push('your daily food totals and targets');
+    if (scopes.has('see_weight')) see.push('your weigh-ins');
+    if (scopes.has('see_training')) see.push('your workouts');
+    const change = [];
+    if (scopes.has('log_workouts')) change.push('log workouts');
+    if (scopes.has('add_shopping')) change.push('add to your shopping list');
+    if (scopes.has('set_targets')) change.push('set targets, goals and notes');
+    const parts = [see.length ? `${who} can see ${join(see)}` : `${who} can’t see any of your data`];
+    if (change.length) parts.push(`can ${join(change)}`);
+    return `${parts.join(', and ')}.`;
+  };
+  const tail = list.length === 1 ? 'Not the foods you log.' : list.length === 2 ? 'Neither sees the foods you log.' : 'None of them sees the foods you log.';
+  return `${list.map(clause).join(' ')} ${tail}`;
 }
 
 /* ---- maths shared with engine.ts (pinned by test) ---- */
@@ -225,6 +261,10 @@ export const addDaysIso = (iso, n) => {
   return dt.toISOString().slice(0, 10);
 };
 const r1 = (n) => Math.round(n * 10) / 10;
+const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+/** A workout's exercises and an exercise's sets, skipping anything malformed. */
+export const exercisesOf = (w) => (isObj(w) && Array.isArray(w.exercises) ? w.exercises.filter(isObj) : []);
+export const setsOf = (ex) => (isObj(ex) && Array.isArray(ex.sets) ? ex.sets.filter(isObj) : []);
 
 /** What a trainer gets to see of one client, computed from the member's own
  *  synced data and cut down to the scopes the member approved. */
@@ -247,12 +287,15 @@ export function summarizeMember(blob, { scopes, trainerId, linkedTrainerIds, eli
       dayList.push({ date, protein: r1(m.protein), carbs: r1(m.carbs), fat: r1(m.fat), kcal: Math.round(kcal), logged: kcal > 0, score: dayScore(m, goals) });
     }
     const logged = dayList.filter((d) => d.logged);
+    // whose targets: "you" or "another trainer", never the other trainer's name
+    const byYou = t.source === 'trainer' && !!t.trainer && t.trainer.by.trainerId === trainerId;
     out.food = {
       targets: {
         protein: num(goals.protein), carbs: num(goals.carbs), fat: num(goals.fat),
         kcal: Math.round(calsFrom(goals.protein, goals.carbs, goals.fat)),
         source: t.source,
-        setBy: t.source === 'trainer' && t.trainer ? { name: t.trainer.by.name, at: t.trainer.at } : null,
+        byYou,
+        setBy: byYou ? { name: t.trainer.by.name, at: t.trainer.at } : null,
       },
       today: dayList[dayList.length - 1],
       days: dayList,
@@ -278,22 +321,26 @@ export function summarizeMember(blob, { scopes, trainerId, linkedTrainerIds, eli
       .sort((a, b) => (a.date < b.date ? 1 : -1))
       .slice(0, 20);
     out.training = {
-      workouts: ws.map((w) => ({
-        date: w.date,
-        title: cleanText(w.title, 60),
-        loggedBy: w.loggedBy ? { name: w.loggedBy.name, at: w.loggedBy.at } : null,
-        exercises: (w.exercises || []).slice(0, LIMITS.exercises).map((ex) => ({
-          name: cleanText(ex && ex.name, 60),
-          sets: (ex && Array.isArray(ex.sets) ? ex.sets : []).slice(0, LIMITS.setsPerExercise).map((st) => ({ weight: num(st && st.weight), reps: num(st && st.reps) })),
-        })),
-        volume: Math.round((w.exercises || []).reduce((s, ex) => s + (ex.sets || []).reduce((ss, st) => ss + num(st.weight) * num(st.reps), 0), 0)),
-      })),
+      workouts: ws.map((w) => {
+        // the member's own records are not sanitised on the way in: guard every level
+        const exs = exercisesOf(w);
+        return {
+          date: w.date,
+          title: cleanText(w.title, 60),
+          loggedBy: w.loggedBy && typeof w.loggedBy === 'object' ? { name: cleanText(w.loggedBy.name, 40), at: w.loggedBy.at } : null,
+          exercises: exs.slice(0, LIMITS.exercises).map((ex) => ({
+            name: cleanText(ex.name, 60),
+            sets: setsOf(ex).slice(0, LIMITS.setsPerExercise).map((st) => ({ weight: num(st.weight), reps: num(st.reps) })),
+          })),
+          volume: Math.round(exs.reduce((s, ex) => s + setsOf(ex).reduce((ss, st) => ss + num(st.weight) * num(st.reps), 0), 0)),
+        };
+      }),
     };
   }
 
   // a trainer always sees what he set himself; never what another trainer set
   out.assignments = (Array.isArray(data.assignments) ? data.assignments : [])
-    .filter((a) => a && a.by && a.by.trainerId === trainerId)
+    .filter((a) => a && a.by && !a.removed && a.by.trainerId === trainerId)
     .sort((a, b) => atOf(b.at) - atOf(a.at))
     .map((a) => ({ id: a.id, kind: a.kind, data: a.data, at: a.at }));
   return out;

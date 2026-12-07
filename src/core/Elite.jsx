@@ -32,6 +32,8 @@ export async function eliteApi(action, body = {}) {
   }
 }
 const shortDate = (iso) => { try { return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); } catch { return ''; } };
+/* whose daily targets a client is on, as the trainer sees it; another trainer is never named */
+const whoseTargets = (t) => (t.source === 'trainer' ? (t.byYou ? 'your targets' : 'another trainer’s targets') : 'their own targets');
 const Err = ({ children }) => (children ? <div className="text-xs mt-2" style={{ color: '#ff8a8a', lineHeight: 1.5 }}>{children}</div> : null);
 const Note = ({ children, style }) => <div className="text-xs" style={{ color: T.faint, lineHeight: 1.55, ...style }}>{children}</div>;
 function CodeInput({ value, onChange, placeholder, onEnter }) {
@@ -58,6 +60,7 @@ function CopyBtn({ text, label = 'copy' }) {
 }
 
 /* ================= Settings → Elite ================= */
+const PENDING = 'mf2_elitePending'; // the sync code an Elite redeem is being tried against
 export function EliteModal({ open, onClose, syncCode, onCreateSync, elite, onRefresh }) {
   const [eliteCode, setEliteCode] = useState('');
   const [busy, setBusy] = useState('');
@@ -77,12 +80,22 @@ export function EliteModal({ open, onClose, syncCode, onCreateSync, elite, onRef
     if (!eliteCode.trim() || busy) return;
     setBusy('redeem'); setErr('');
     // Elite lives on the sync code. A device without one gets one, but only
-    // once the code has worked: a mistyped code must not switch sync on.
-    const code = syncCode || makeSyncCode();
-    const r = await eliteApi('member.redeem', { code, eliteCode });
+    // once the code has worked: a mistyped code must not switch sync on. The
+    // code it tries is kept until then, so if the answer is lost after the
+    // server spent the Elite code, the retry finds Elite on that same code.
+    let code = syncCode;
+    if (!code) {
+      try { code = localStorage.getItem(PENDING) || ''; } catch {}
+      if (!code) { code = makeSyncCode(); try { localStorage.setItem(PENDING, code); } catch {} }
+    }
+    let r = await eliteApi('member.redeem', { code, eliteCode });
+    if (!r.ok && !syncCode && r.status === 404) {
+      const s = await eliteApi('member.status', { code });
+      if (s.ok && s.elite && s.elite.active) r = s;
+    }
     setBusy('');
     if (!r.ok) { setErr(r.error); return; }
-    if (!syncCode) onCreateSync(code);
+    if (!syncCode) { onCreateSync(code); try { localStorage.removeItem(PENDING); } catch {} }
     setEliteCode('');
     await onRefresh(code);
   };
@@ -291,7 +304,7 @@ export function CoachChat({ syncCode, chatLog, setChatLog }) {
       // nothing half-sent stays in the history: the question goes back in the box
       setChatLog((log) => log.filter((m) => m !== mine));
       setText(q); setErr(r.error);
-      if (r.reason === 'cap') setLeft(0);
+      if (typeof r.left === 'number') setLeft(r.left);
       return;
     }
     setChatLog((log) => [...log, { role: 'assistant', text: r.reply, at: Date.now() }].slice(-100));
@@ -326,7 +339,7 @@ export function CoachChat({ syncCode, chatLog, setChatLog }) {
         <button onClick={send} disabled={busy} title="Send" aria-label="Send" className="rounded-lg px-3 shrink-0 flex items-center justify-center" style={{ background: T.lime, color: '#0c0c0e', opacity: busy ? 0.6 : 1 }}><Send size={16} /></button>
       </div>
       <Err>{err}</Err>
-      <Note style={{ marginTop: 8 }}>Coaching, not medical advice. {left != null ? `${left} of 40 messages left today.` : '40 messages a day.'} The conversation stays on this device.</Note>
+      <Note style={{ marginTop: 8 }}>Coaching, not medical advice. {left != null ? `${left} of 40 messages left today.` : '40 messages a day.'} To answer, each message goes with a summary of your data to MacroForge’s server and Anthropic’s AI; the conversation is kept on this device only.</Note>
     </Card>
   );
 }
@@ -548,8 +561,8 @@ function ClientSummary({ s, synced, unit, onRemoveAssignment, canEdit }) {
         <Card style={{ padding: 12 }}>
           <div className="flex items-center justify-between mb-2">
             <Label>Today</Label>
-            <span className="text-xs" style={{ color: f.targets.source === 'trainer' ? T.lime : T.faint }}>
-              {f.targets.kcal > 0 ? (f.targets.source === 'trainer' ? `your targets · ${f.targets.kcal} kcal` : `their own targets · ${f.targets.kcal} kcal`) : 'no targets set'}
+            <span className="text-xs" style={{ color: f.targets.byYou ? T.lime : T.faint }}>
+              {f.targets.kcal > 0 ? `${whoseTargets(f.targets)} · ${f.targets.kcal} kcal` : 'no targets set'}
             </span>
           </div>
           <div className="grid grid-cols-4 gap-2" style={{ ...mono, fontSize: 12 }}>
@@ -662,7 +675,7 @@ function TargetsForm({ s, busy, onTargets, onGoal, onNote }) {
     <div className="flex flex-col gap-4">
       <div>
         <Label style={{ marginBottom: 6 }}>Daily targets</Label>
-        {cur && cur.kcal > 0 && <Note style={{ marginBottom: 6 }}>In use now: {cur.protein}p / {cur.carbs}c / {cur.fat}f ({cur.source === 'trainer' ? 'yours' : 'their own'}).</Note>}
+        {cur && cur.kcal > 0 && <Note style={{ marginBottom: 6 }}>In use now: {cur.protein}p / {cur.carbs}c / {cur.fat}f ({whoseTargets(cur)}).</Note>}
         <div className="grid grid-cols-3 gap-2 mb-2">
           {MK.map((k) => (
             <div key={k}>

@@ -48,6 +48,12 @@ describe('codes', () => {
     expect(L.normTrainerKey('TK-AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG')).toBe('TK-AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG');
     expect(L.normTrainerKey('TK-AAAA')).toBeNull();
   });
+  it('a code typed without its prefix may itself start with the prefix letters', () => {
+    expect(L.normTrainerCode('TRAB9QX2')).toBe('TR-TRAB-9QX2'); // 8 characters: no prefix to strip
+    expect(L.normTrainerCode('TR-TRAB-9QX2')).toBe('TR-TRAB-9QX2');
+    expect(L.normTrainerCode('TR7K4P9QX2')).toBe('TR-7K4P-9QX2'); // control: 10 characters, the prefix is there
+    expect(L.normTrainerKey('TKAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG')).toBe('TK-TKAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG');
+  });
   it('formatCode uses the unambiguous alphabet', () => {
     const c = L.formatCode(Uint8Array.from({ length: 28 }, (_, i) => i * 9), 'TK', [4, 4, 4, 4, 4, 4, 4]);
     expect(c).toMatch(/^TK(-[A-Z0-9]{4}){7}$/);
@@ -73,6 +79,19 @@ describe('what a trainer may send', () => {
     expect(L.sanitizeAssignment('goal', { text: 'Squat 225', due: '2027-02-30x' })).toEqual({ text: 'Squat 225' });
     expect(L.sanitizeAssignment('note', { text: '' })).toBeNull();
     expect(L.sanitizeAssignment('other', { text: 'x' })).toBeNull();
+  });
+  it('text: every invisible character goes, every visible one stays', () => {
+    const tags = String.fromCodePoint(0xe0001, 0xe0049, 0xe0067, 0xe007f); // the tag block can spell hidden words
+    const invisible = String.fromCharCode(0x200b, 0x200d, 0x2060, 0x2064, 0x00ad, 0xfe0f, 0x202e, 0x2066, 0xfeff, 0x061c, 0x180e, 0x0007, 0x0085);
+    expect(L.cleanText(`Dana${tags}${invisible} R.`, 40)).toBe('Dana R.');
+    // control: accents, other scripts and emoji are kept
+    expect(L.cleanText('Zoë Müller 李 💪', 40)).toBe('Zoë Müller 李 💪');
+  });
+  it('dates must exist on the calendar', () => {
+    expect(L.isIsoDate('2026-02-31')).toBe(false);
+    expect(L.isIsoDate('2026-13-01')).toBe(false);
+    expect(L.isIsoDate('2028-02-29')).toBe(true); // leap year
+    expect(L.isIsoDate('2026-12-07')).toBe(true);
   });
   it('scopes: known ids only, canonical order', () => {
     expect(L.cleanScopes(['set_targets', 'see_food', 'see_food', 'admin'])).toEqual(['see_food', 'set_targets']);
@@ -107,6 +126,20 @@ describe('resolveTargets: whose targets the Coach uses', () => {
     expect(L.resolveTargets({ settings, assignments: [t1], eliteActive: true, linkedTrainerIds: ['t2'] }).source).toBe('member');
     expect(L.resolveTargets({ settings, assignments: [t1], eliteActive: true, linkedTrainerIds: [] }).source).toBe('member');
   });
+  it('targets the trainer removed are ignored; the ones before them apply', () => {
+    const gone = { ...t1, removed: { trainerId: 't1', name: 'Dana', at: '2026-12-06T00:00:00.000Z' } };
+    const r = L.resolveTargets({ settings: { goals: settings.goals }, assignments: [t0, gone], eliteActive: true, linkedTrainerIds: ['t1'] });
+    expect(r.goals).toEqual({ protein: '170', carbs: '200', fat: '65' });
+  });
+  it('memberStamp: a member edit is stamped after the newest trainer targets, even on a slow clock', () => {
+    const future = { ...t1, at: '2026-12-07T15:10:00.000Z' }; // the server is 10 minutes ahead of this phone
+    const phoneNow = Date.parse('2026-12-07T15:00:00.000Z');
+    const stamp = L.memberStamp([future], phoneNow);
+    expect(Date.parse(stamp)).toBeGreaterThan(Date.parse(future.at));
+    expect(L.resolveTargets({ settings: { ...settings, goalsAt: stamp }, assignments: [future], eliteActive: true, linkedTrainerIds: ['t1'] }).source).toBe('member');
+    // control: with nothing newer, the stamp is just now
+    expect(L.memberStamp([t0], phoneNow)).toBe(new Date(phoneNow).toISOString());
+  });
 });
 
 describe('describeAccess: the privacy sentence', () => {
@@ -120,6 +153,13 @@ describe('describeAccess: the privacy sentence', () => {
   it('no links, no sentence', () => {
     expect(L.describeAccess([])).toBe('');
   });
+  it('two trainers: each is described with his own permissions only', () => {
+    const s = L.describeAccess([
+      { trainer: { name: 'Coach Alpha' }, scopes: ['see_food', 'set_targets'] },
+      { trainer: { name: 'Coach Bravo' }, scopes: ['log_workouts'] },
+    ]);
+    expect(s).toBe('Coach Alpha can see your daily food totals and targets, and can set targets, goals and notes. Coach Bravo can’t see any of your data, and can log workouts. Neither sees the foods you log.');
+  });
 });
 
 describe('summarizeMember', () => {
@@ -131,6 +171,21 @@ describe('summarizeMember', () => {
     const s = L.summarizeMember(blob, { scopes: [], trainerId: 't1', today: '2026-12-07' });
     expect(s.assignments.map((a: any) => a.id)).toEqual(['a']);
     expect(s.food).toBeUndefined();
+  });
+  it('targets another trainer set are reported without his name', () => {
+    const blob = { settings: { goals: { protein: '150', carbs: '200', fat: '60' } }, assignments: [
+      { id: 'x', kind: 'targets', data: { protein: 210, carbs: 150, fat: 70 }, by: { trainerId: 't2', name: 'Lee' }, at: '2026-12-03T00:00:00Z' },
+    ] };
+    const other = L.summarizeMember(blob, { scopes: ['see_food'], trainerId: 't1', linkedTrainerIds: ['t1', 't2'], eliteActive: true, today: '2026-12-07' });
+    expect(other.food.targets).toMatchObject({ protein: 210, source: 'trainer', byYou: false, setBy: null });
+    expect(JSON.stringify(other)).not.toContain('Lee');
+    const own = L.summarizeMember(blob, { scopes: ['see_food'], trainerId: 't2', linkedTrainerIds: ['t1', 't2'], eliteActive: true, today: '2026-12-07' });
+    expect(own.food.targets).toMatchObject({ byYou: true, setBy: { name: 'Lee' } }); // control
+  });
+  it('malformed workouts in the member’s own copy are skipped, not fatal', () => {
+    const blob = { workouts: [{ date: '2026-12-06', exercises: [null, 'x', { name: 'Row', sets: [null, 7, { weight: 100, reps: 5 }] }] }, null, { date: '2026-12-05', exercises: 'nope' }] };
+    const s = L.summarizeMember(blob, { scopes: ['see_training'], trainerId: 't1', today: '2026-12-07' });
+    expect(s.training.workouts.map((w: any) => w.volume)).toEqual([500, 0]);
   });
   it('an empty or missing copy summarises to zeros, not an error', () => {
     const s = L.summarizeMember(null, { scopes: ['see_food', 'see_weight', 'see_training'], trainerId: 't1', today: '2026-12-07' });

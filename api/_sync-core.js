@@ -20,6 +20,15 @@ export const CAS_LUA =
   "redis.call('SET', KEYS[1], cur + 1) redis.call('SET', KEYS[2], ARGV[2]) " +
   "return cur + 1 else return -cur end";
 
+/** Every top-level key a current copy of the app sends: settings plus
+ *  SYNC_STORES in src/lib/sync.ts (a test holds the two lists equal). A push
+ *  with all of them has nothing to carry over, so the stored copy isn't read. */
+export const PUSH_KEYS = [
+  'settings', 'foods', 'recipes', 'log', 'plan', 'groceries', 'pantry', 'water',
+  'workouts', 'routines', 'weights', 'assignments',
+];
+export const sendsEveryKey = (data) => PUSH_KEYS.every((k) => Object.prototype.hasOwnProperty.call(data, k));
+
 /** Old cached copies of the app rebuild their upload from their own list of
  *  stores and leave out anything newer (assignments, today). Any top-level key
  *  the stored copy has and the upload lacks is kept, so an old phone pushing

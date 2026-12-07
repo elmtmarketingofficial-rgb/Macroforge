@@ -68,8 +68,20 @@ export const KEYS = {
   chat: (h, day) => `mf:chatq:${h}:${day}`,
 };
 
-/** Lock-screen text for a trainer or assistant change: who, and what kind of
- *  change. Never a food, a number or the words of a note. */
+/* Rewrites a trainer link record (new scopes or name) only while the link is
+   still live: its pair key still names it and it is still in the member's set.
+   Without this, a re-save racing an unlink wrote the record back after the
+   unlink had removed it. KEYS: pair, link record, member's link set; ARGV:
+   link id, new record. 1 if written, 0 if the link is gone. test/redis-mock.ts
+   runs a line-for-line copy. */
+export const LINK_UPDATE_LUA =
+  "if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end " +
+  "if redis.call('SISMEMBER', KEYS[3], ARGV[1]) ~= 1 then return 0 end " +
+  "redis.call('SET', KEYS[2], ARGV[2]) return 1";
+
+/** Lock-screen text for a trainer or assistant change, after "Your trainer" or
+ *  "Your AI assistant": what kind of change. Never a typed name, a food, a
+ *  number or the words of a note. */
 export const PUSH_TEXT = {
   logWorkout: 'added a workout to MacroForge',
   editWorkout: 'updated a workout in MacroForge',
@@ -78,6 +90,27 @@ export const PUSH_TEXT = {
   goal: 'added a goal in MacroForge',
   note: 'left you a note in MacroForge',
 };
+
+/** What the per-address signup limit counts by: an IPv4 address whole, an
+ *  IPv6 address by its /64 (the first four groups). One connection is
+ *  normally handed a whole /64, so counting single IPv6 addresses would let one
+ *  person use up the day's global allowance. An IPv4-mapped IPv6 address is its
+ *  IPv4 address. Anything unparseable is counted as written. */
+export function addressBucket(ip) {
+  const s = String(ip || '').trim().toLowerCase().split('%')[0];
+  const v4 = /^(?:::ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/.exec(s);
+  if (v4) return v4[1];
+  if (!s.includes(':')) return s;
+  const halves = s.split('::');
+  if (halves.length > 2) return s;
+  const groupsOf = (part) => (part ? part.split(':') : []).flatMap((g) => (g.includes('.') ? ['0', '0'] : [g])); // an embedded IPv4 tail is two groups
+  const head = groupsOf(halves[0]);
+  const tail = halves.length === 2 ? groupsOf(halves[1]) : [];
+  const fill = halves.length === 2 ? 8 - head.length - tail.length : 0;
+  const all = [...head, ...Array(Math.max(0, fill)).fill('0'), ...tail];
+  if (fill < 0 || all.length !== 8 || !all.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return s;
+  return `${all.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':')}::/64`;
+}
 
 const sha = (s) => createHash('sha256').update(String(s)).digest('hex');
 const R = (status, body) => ({ status, body });
@@ -248,16 +281,29 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
   const isAgent = (link) => !!link && link.kind === 'agent';
   /** The id that labels this link's writes: the trainer's id, or the assistant's. */
   const actorIdOf = (link) => (isAgent(link) ? link.agentId : link.trainerId);
+  /* The record goes last: once the pair key and the set entry are gone, the
+     update script refuses to write it back, so nothing can bring it back after
+     this finishes. */
   const removeLink = async (link) => {
-    await redis('DEL', KEYS.link(link.id));
     if (isAgent(link)) {
       await redis('DEL', KEYS.agentByKey(link.keyHash));
       await redis('SREM', KEYS.memberAgents(link.memberKey), link.id);
-      return;
+    } else {
+      if ((await redis('GET', KEYS.linkPair(link.memberKey, link.trainerId))) === link.id) await redis('DEL', KEYS.linkPair(link.memberKey, link.trainerId));
+      await redis('SREM', KEYS.memberLinks(link.memberKey), link.id);
+      await redis('SREM', KEYS.trainerLinks(link.trainerId), link.id);
     }
-    if ((await redis('GET', KEYS.linkPair(link.memberKey, link.trainerId))) === link.id) await redis('DEL', KEYS.linkPair(link.memberKey, link.trainerId));
-    await redis('SREM', KEYS.memberLinks(link.memberKey), link.id);
-    await redis('SREM', KEYS.trainerLinks(link.trainerId), link.id);
+    await redis('DEL', KEYS.link(link.id));
+  };
+  /** A link counts only while it is in its member's set; a record outside it
+   *  (however it got there) grants nothing. */
+  const isListed = async (link) =>
+    Number(await redis('SISMEMBER', isAgent(link) ? KEYS.memberAgents(link.memberKey) : KEYS.memberLinks(link.memberKey), link.id)) === 1;
+  /** New scopes or name on a live trainer link; null if it was removed meanwhile. */
+  const updateLink = async (cur, scopes, memberName) => {
+    const next = { ...cur, scopes, memberName };
+    const out = await redis('EVAL', LINK_UPDATE_LUA, '3', KEYS.linkPair(cur.memberKey, cur.trainerId), KEYS.link(cur.id), KEYS.memberLinks(cur.memberKey), cur.id, JSON.stringify(next));
+    return Number(out) === 1 ? next : null;
   };
   const linksIn = async (setKey) => {
     const ids = (await redis('SMEMBERS', setKey)) || [];
@@ -311,7 +357,8 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       if (!ids.length) return;
       if ((await redis('SET', KEYS.pushGate(h), '1', 'NX', 'EX', LIMITS.pushEverySeconds)) !== 'OK') return;
       const raws = await redis('HMGET', KEYS.subs, ...ids);
-      const payload = JSON.stringify({ title: 'MacroForge', body: `${g.actor.name} ${PUSH_TEXT[what]}`, tag: 'mf-trainer' });
+      // the kind of sender only: a typed name would show on a locked phone
+      const payload = JSON.stringify({ title: 'MacroForge', body: `${isAgent(g.link) ? 'Your AI assistant' : 'Your trainer'} ${PUSH_TEXT[what]}`, tag: 'mf-trainer' });
       for (let i = 0; i < ids.length; i++) {
         const cfg = parse(raws && raws[i]);
         if (!cfg || cfg.member !== h || !cfg.sub) { await redis('SREM', KEYS.memberSubs(h), ids[i]); continue; }
@@ -349,9 +396,13 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
     await redis('SREM', KEYS.trainers, t.id);
   }
 
-  /** The rules every link passes on every call, whoever holds it: the member
-   *  still Elite, and the scope the action needs. */
+  /** The rules every link passes on every call, whoever holds it: the link
+   *  still in the member's set, the member still Elite, and the scope the
+   *  action needs. */
   async function linkGate(link, actor, scope) {
+    if (!(await isListed(link))) {
+      return { fail: isAgent(link) ? R(401, { error: 'That assistant key isn’t recognised. The member may have removed it.' }) : R(404, { error: 'That client isn’t linked to you any more.' }) };
+    }
     const who = isAgent(link) ? 'The member' : link.memberName || 'This client';
     if (!(await eliteActive(link.memberKey))) {
       return { fail: R(403, { error: isAgent(link) ? 'This member’s Elite membership is paused, so this assistant’s access is paused too. Nothing has been deleted.' : `${who}’s Elite membership is paused, so your access is paused too. Nothing has been deleted.`, reason: 'elite' }) };
@@ -385,6 +436,21 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
   async function spendWrite(g) {
     if (await hit(KEYS.quota('twrite', g.link.id, day()), LIMITS.trainerWritesPerDay)) return null;
     return R(429, { error: isAgent(g.link) ? `That’s today’s ${LIMITS.trainerWritesPerDay} changes for this assistant. It resets tomorrow.` : `That’s today’s ${LIMITS.trainerWritesPerDay} changes for this client. It resets tomorrow.` });
+  }
+  /** Shopping items per link per day, counted per item. Takes all `n` or none
+   *  and returns a refund for when the write doesn't happen after all. */
+  async function spendItems(g, n) {
+    const key = KEYS.quota('titems', g.link.id, day());
+    const total = Number(await redis('INCRBY', key, n));
+    if (total === n) await redis('EXPIRE', key, TWO_DAYS);
+    const refund = () => redis('DECRBY', key, n);
+    if (total <= LIMITS.shoppingItemsPerDay) return { refund };
+    await refund();
+    const left = Math.max(0, LIMITS.shoppingItemsPerDay - (total - n));
+    const whose = isAgent(g.link) ? 'this assistant' : 'this client';
+    return { fail: R(429, { error: left
+      ? `That’s more than today’s ${LIMITS.shoppingItemsPerDay} shopping items for ${whose}. You can add ${left} more today.`
+      : `That’s today’s ${LIMITS.shoppingItemsPerDay} shopping items for ${whose}. It resets tomorrow.` }) };
   }
   /** Summaries per link per day, for trainers and assistants alike. Null when allowed. */
   async function spendRead(g) {
@@ -566,8 +632,8 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       const existing = mine.find((l) => l.trainerId === t.id);
       if (existing) {
         // linking again to the same trainer is how a member changes what is shared
-        const next = { ...existing, scopes, memberName };
-        await redis('SET', KEYS.link(existing.id), JSON.stringify(next));
+        const next = await updateLink(existing, scopes, memberName);
+        if (!next) return R(409, { error: 'That trainer was unlinked just now. Link them again if you meant to.' });
         return R(200, { link: (await memberLinkView([next]))[0], updated: true });
       }
       const tooMany = R(409, { error: `You can link up to ${LIMITS.linksPerMember} trainers.` });
@@ -581,10 +647,12 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       await redis('SET', KEYS.link(link.id), JSON.stringify(link));
       if (!(await redis('SET', KEYS.linkPair(h, t.id), link.id, 'NX'))) {
         await redis('DEL', KEYS.link(link.id));
+        const busy = R(409, { error: 'Linking is already in progress — try again in a moment.' });
         const other = await getLink(await redis('GET', KEYS.linkPair(h, t.id)));
-        if (!other) return R(409, { error: 'Linking is already in progress — try again in a moment.' });
-        const next = { ...other, scopes, memberName };
-        await redis('SET', KEYS.link(other.id), JSON.stringify(next));
+        if (!other) return busy;
+        // refused if that link was removed meanwhile, or the winner hasn't listed it yet
+        const next = await updateLink(other, scopes, memberName);
+        if (!next) return busy;
         return R(200, { link: (await memberLinkView([next]))[0], updated: true });
       }
       await redis('SADD', KEYS.memberLinks(h), link.id);
@@ -682,7 +750,7 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
     async 'trainer.create'(body, ctx) {
       const name = cleanText(body.name, 40);
       if (!name) return R(400, { error: 'Add the name your clients know you by.' });
-      const who = sha(ctx.ip || 'unknown').slice(0, 16);
+      const who = sha(addressBucket(ctx.ip || 'unknown')).slice(0, 16);
       if (!(await hit(KEYS.quota('tcreate', who, day()), LIMITS.trainerAccountsPerDayPerIp))) return R(429, { error: 'Too many trainer accounts made from here today.' });
       // and across everyone, so changing address doesn't make the per-address limit endless
       if (!(await hit(KEYS.quota('tcreate', 'all', day()), LIMITS.trainerAccountsPerDay))) return R(429, { error: 'MacroForge has made as many trainer accounts as it can today. Try again tomorrow.' });
@@ -793,13 +861,17 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
     addShopping: { scope: 'add_shopping', async run(g, body) {
       const items = (Array.isArray(body.items) ? body.items : []).slice(0, LIMITS.shoppingPerCall).map(sanitizeGroceryItem).filter(Boolean);
       if (!items.length) return R(400, { error: 'Add at least one item with a name.' });
+      const spent = await spendItems(g, items.length);
+      if (spent.fail) return spent.fail;
       const over = await spendWrite(g);
-      if (over) return over;
+      if (over) { await spent.refund(); return over; }
       const by = { ...byOf(g), at: iso() };
-      return after(g, await mutateMember(g.link.memberKey, (data) => {
+      const res = await mutateMember(g.link.memberKey, (data) => {
         const rows = items.map((it) => ({ id: rid('g', 6), ...it, unitLabel: null, checked: false, source: 'trainer', loggedBy: by }));
         return { data: { ...data, groceries: [...rows, ...(Array.isArray(data.groceries) ? data.groceries : [])] }, result: { ids: rows.map((r) => r.id) } };
-      }), 'addShopping');
+      });
+      if (res.status !== 200) await spent.refund(); // nothing was added, so nothing is counted
+      return after(g, res, 'addShopping');
     } },
     removeShopping: { scope: 'add_shopping', async run(g, body) {
       const id = String(body.itemId || '');
@@ -823,10 +895,19 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       }
       const over = await spendWrite(g);
       if (over) return over;
+      /* Only what someone linked now has set counts toward the limit, since only
+         that is shown or used. Anything else left over from a trainer or
+         assistant who has since been unlinked is dropped here rather than kept
+         as removed. One exception: a record made after this read began (a minute's
+         grace for clocks) is kept, whoever made it, because it may come from a
+         link made while this write was running. */
+      const asOf = new Date(now() - 60_000).toISOString();
+      const linked = new Set(await actorIdsOf(g.link.memberKey));
       return after(g, await mutateMember(g.link.memberKey, (data) => {
         const list = Array.isArray(data.assignments) ? data.assignments : [];
         const isRemoved = (a) => !!(a && typeof a === 'object' && a.removed);
-        const live = list.filter((a) => !isRemoved(a));
+        const current = (a) => !!(a && typeof a === 'object' && a.by && (linked.has(a.by.trainerId) || String(a.at || '') >= asOf));
+        const live = list.filter((a) => !isRemoved(a) && current(a));
         if (live.length >= LIMITS.assignments) return { error: 'Your client has too many targets, goals and notes — remove some first.', status: 409 };
         // removal records are kept, newest first, up to a limit
         const removed = list.filter(isRemoved).sort((a, b) => String((b.removed || {}).at).localeCompare(String((a.removed || {}).at))).slice(0, LIMITS.removedAssignmentsKept);
@@ -858,8 +939,9 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       if (!t) return R(401, { error: 'That trainer key isn’t recognised.' });
       const link = await getLink(body.clientId);
       if (!link || isAgent(link) || link.trainerId !== t.id) return R(404, { error: 'That client isn’t linked to you.' });
-      await removeLink(link);
-      return R(200, { ok: true });
+      const listed = await isListed(link);
+      await removeLink(link); // an unlisted record grants nothing, but is his to clear away
+      return listed ? R(200, { ok: true }) : R(404, { error: 'That client isn’t linked to you.' });
     },
     async 'trainer.delete'(body) {
       const t = await authTrainer(body.key);

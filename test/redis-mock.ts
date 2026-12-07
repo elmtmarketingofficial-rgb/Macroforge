@@ -2,13 +2,16 @@
    call shape — redis('CMD', ...args) — and the same result shapes Upstash
    returns (strings for GET, integers for counters, 'OK' or null for SET).
 
-   EVAL is not a Lua interpreter: it recognises exactly the one script the
-   server uses (CAS_LUA from api/_sync-core.js) and runs a line-for-line JS
-   copy of it. Any other script throws, so a new script cannot be added to the
-   server without a test noticing. That the real Lua behaves like this copy is
+   EVAL is not a Lua interpreter: it recognises exactly the two scripts the
+   server uses (CAS_LUA from api/_sync-core.js, LINK_UPDATE_LUA from
+   api/_elite-core.js) by their text and runs a line-for-line JS copy of each.
+   Any other script throws, so a new script cannot be added to the server
+   without a test noticing. That the real Lua behaves like these copies is
    checked only against production Redis, not here. */
 // @ts-ignore — plain JS module
 import { CAS_LUA } from '../api/_sync-core.js';
+// @ts-ignore — plain JS module
+import { LINK_UPDATE_LUA } from '../api/_elite-core.js';
 
 export type RedisFn = (...cmd: any[]) => Promise<any>;
 
@@ -36,8 +39,10 @@ export function createRedisMock() {
         for (const k of a) { if (kv.delete(k)) n++; if (sets.delete(k)) n++; if (hashes.delete(k)) n++; }
         return n;
       }
-      case 'INCR': case 'DECR': {
-        const v = Number(kv.get(a[0]) || 0) + (op === 'INCR' ? 1 : -1);
+      case 'INCR': case 'DECR': case 'INCRBY': case 'DECRBY': {
+        const by = op === 'INCR' || op === 'DECR' ? 1 : Number(a[1]);
+        if (!Number.isInteger(by)) throw new Error(`redis-mock: ${op} needs an integer`);
+        const v = Number(kv.get(a[0]) || 0) + (op.startsWith('INCR') ? by : -by);
         kv.set(a[0], String(v));
         return v;
       }
@@ -55,6 +60,7 @@ export function createRedisMock() {
       }
       case 'SMEMBERS': return [...(sets.get(a[0]) || [])];
       case 'SCARD': return (sets.get(a[0]) || new Set()).size;
+      case 'SISMEMBER': return (sets.get(a[0]) || new Set()).has(String(a[1])) ? 1 : 0;
       /* hashes (the push subscriptions in mf:subs) */
       case 'HSET': {
         const h = hashes.get(a[0]) || new Map<string, string>(); hashes.set(a[0], h);
@@ -71,8 +77,16 @@ export function createRedisMock() {
       }
       case 'HGETALL': { const h = hashes.get(a[0]); return h ? [...h.entries()].flat() : []; }
       case 'EVAL': {
-        if (a[0] !== CAS_LUA) throw new Error('redis-mock: unknown Lua script');
+        if (a[0] !== CAS_LUA && (!LINK_UPDATE_LUA || a[0] !== LINK_UPDATE_LUA)) throw new Error('redis-mock: unknown Lua script');
         if (beforeEval) { const f = beforeEval; beforeEval = null; await f(); }
+        if (a[0] === LINK_UPDATE_LUA) {
+          // KEYS: pair, link record, member's link set; ARGV: link id, new record
+          const [pairKey, linkKey, setKey, id, rec] = [a[2], a[3], a[4], String(a[5]), String(a[6])];
+          if (kv.get(pairKey) !== id) return 0;
+          if (!(sets.get(setKey) || new Set()).has(id)) return 0;
+          kv.set(linkKey, rec);
+          return 1;
+        }
         const [revKey, dataKey] = [a[2], a[3]];
         const cur = Number(kv.get(revKey) || '0');
         if (cur === Number(a[4])) { kv.set(revKey, String(cur + 1)); kv.set(dataKey, String(a[5])); return cur + 1; }

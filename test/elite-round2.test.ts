@@ -242,7 +242,7 @@ describe('push subscriptions remember the member by hash only', () => {
 });
 
 describe('a trainer write tells the member’s devices, at most once per 10 minutes', () => {
-  it('pushes who and what kind of change only — never the food, the numbers or the note', async () => {
+  it('pushes the kind of sender and of change only — never the name, the food, the numbers or the note', async () => {
     const t = setup();
     await eliteMember(t);
     await t.subscribeDevice(1, MEMBER);
@@ -253,9 +253,9 @@ describe('a trainer write tells the member’s devices, at most once per 10 minu
     const r = await t.act('trainer.assign', { key: d.key, clientId: d.clientId, kind: 'note', data: { text: 'Eat 2 lb of salmon, 1800 kcal' } });
     expect(r.status).toBe(200);
     expect(t.pushes.map((p) => p.endpoint).sort()).toEqual([t.sub(1).endpoint, t.sub(2).endpoint]);
-    expect(t.pushes[0].payload).toEqual({ title: 'MacroForge', body: `Coach Dana ${PUSH_TEXT.note}`, tag: 'mf-trainer' });
+    expect(t.pushes[0].payload).toEqual({ title: 'MacroForge', body: `Your trainer ${PUSH_TEXT.note}`, tag: 'mf-trainer' });
     const text = JSON.stringify(t.pushes);
-    for (const leak of ['salmon', '1800', '2 lb']) expect(text).not.toContain(leak);
+    for (const leak of ['salmon', '1800', '2 lb', 'Dana']) expect(text).not.toContain(leak);
     // the throttle key is set to expire after 10 minutes
     expect(t.mock.calls.some((c) => c[0] === 'SET' && c[1] === KEYS.pushGate(syncKeyOf(MEMBER)) && c.includes('NX') && c.includes(600))).toBe(true);
   });
@@ -268,11 +268,11 @@ describe('a trainer write tells the member’s devices, at most once per 10 minu
     await t.act('trainer.logWorkout', { key: d.key, clientId: d.clientId, workout: workout() });
     await t.act('trainer.addShopping', { key: d.key, clientId: d.clientId, items: [{ name: 'Rice' }] });
     expect(t.pushes).toHaveLength(1);
-    expect(t.pushes[0].payload.body).toBe(`Coach Dana ${PUSH_TEXT.logWorkout}`);
+    expect(t.pushes[0].payload.body).toBe(`Your trainer ${PUSH_TEXT.logWorkout}`);
     t.mock.kv.delete(KEYS.pushGate(syncKeyOf(MEMBER))); // the mock does not expire keys: this is the 10 minutes passing
     await t.act('trainer.addShopping', { key: d.key, clientId: d.clientId, items: [{ name: 'Oats' }] });
     expect(t.pushes).toHaveLength(2);
-    expect(t.pushes[1].payload.body).toBe(`Coach Dana ${PUSH_TEXT.addShopping}`);
+    expect(t.pushes[1].payload.body).toBe(`Your trainer ${PUSH_TEXT.addShopping}`);
   });
 
   it('a removal sends nothing; a refused write sends nothing', async () => {

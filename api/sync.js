@@ -10,7 +10,7 @@
    - Deleting the synced copy also ends every trainer link and the member's
      Elite status (api/_elite-core.js endMember). */
 import { configured as storeConfigured, redis as storeRedis } from './_store.js';
-import { CODE_RE, MAX_BYTES, keysFor, syncKeyOf, CAS_LUA, carryOver } from './_sync-core.js';
+import { CODE_RE, MAX_BYTES, keysFor, syncKeyOf, CAS_LUA, carryOver, sendsEveryKey } from './_sync-core.js';
 import { createElite } from './_elite-core.js';
 
 export function createSyncHandler({ redis, configured, onDelete }) {
@@ -43,8 +43,9 @@ export function createSyncHandler({ redis, configured, onDelete }) {
          the stored copy read for keys to carry over. If another write slips in
          between this read and the compare-and-set below, the rev moves and the
          push is refused with 409 as before — so what is carried over always
-         comes from the exact copy being replaced. */
-      if (base > 0 && Number((await redis('GET', k.rev)) || 0) === base) {
+         comes from the exact copy being replaced. A current app sends every
+         key (PUSH_KEYS), so there is nothing to carry over and nothing is read. */
+      if (base > 0 && !sendsEveryKey(data) && Number((await redis('GET', k.rev)) || 0) === base) {
         const raw = await redis('GET', k.data);
         let stored = null;
         try { stored = raw ? JSON.parse(raw) : null; } catch {}

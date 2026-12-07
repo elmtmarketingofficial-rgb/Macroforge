@@ -54,6 +54,7 @@ export const LIMITS = {
   assignments: 300,
   removedAssignmentsKept: 50, // a trainer's removals stay as records of who removed what, newest 50
   shoppingPerCall: 30,
+  shoppingItemsPerDay: 60, // per link, counted per item, so many small calls can't bloat the synced copy either
   exercises: 20,
   setsPerExercise: 20,
   chatPerDay: 40,

@@ -3,19 +3,21 @@
 
    EliteModal      Settings → Elite: redeem a code, link / unlink a trainer
    TrainerModal    Settings → I'm a personal trainer: the trainer's own screen
-   TrainerCoachCard  Coach tab: what the member's trainer set
+   TrainerCoachCard  Coach tab: what the member's trainer (or assistant) set
    CoachChat       Coach tab: the Elite coach chat
+   AgentsSection   Settings → Elite: connect / remove an AI assistant
+   EliteAdminModal Settings → Elite admin (developer mode): codes, members, trainers
 
    Every server call goes to /api/elite. The rules live there and in
    src/lib/elite.js; this file only shows them. */
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Crown, Users, UserPlus, Send, KeyRound, ShieldCheck, StickyNote, Flag, MessageCircle, UserMinus,
-  Eye, EyeOff, Check, X, Plus, Trash2, Target, Dumbbell, ShoppingCart, ChevronLeft, ChevronRight, RefreshCw,
+  Eye, EyeOff, Check, X, Plus, Trash2, Target, Dumbbell, ShoppingCart, ChevronLeft, ChevronRight, RefreshCw, Pause, Play,
 } from 'lucide-react';
 import { T, MACROS, MK, mono } from './tokens';
 import { Card, Label, Modal, PrimaryBtn, Chip, NumField, TextField, Select, MIcon } from './App.jsx';
-import { SCOPES, GROCERY_CATEGORIES, activeAssignments, describeAccess, calsFrom, num } from '../lib/elite.js';
+import { SCOPES, AGENT_SCOPES, GROCERY_CATEGORIES, activeAssignments, describeAccess, agentLabel, calsFrom, num } from '../lib/elite.js';
 import { todayISO, fmtDate } from '../lib/engine';
 import { makeSyncCode } from '../lib/sync';
 
@@ -214,20 +216,114 @@ export function EliteModal({ open, onClose, syncCode, onCreateSync, elite, onRef
             </>
           ))}
           <Err>{err}</Err>
+          <AgentsSection syncCode={syncCode} agents={elite?.agents || []} onRefresh={onRefresh} />
         </>
       )}
     </Modal>
   );
 }
 
+/* Settings → Elite → Connect an AI assistant. The member names it and ticks
+   what it may see and do (nothing is ticked to start); the key is shown once
+   and the server keeps only its hash. Removing it stops the key at once. */
+function AgentsSection({ syncCode, agents, onRefresh }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [scopes, setScopes] = useState([]);
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const [made, setMade] = useState(null); // {name, key} — shown once
+  const [confirmRemove, setConfirmRemove] = useState('');
+  const toggle = (id) => setScopes((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+  const create = async () => {
+    if (busy || !name.trim() || !scopes.length) return;
+    setBusy('create'); setErr('');
+    const r = await eliteApi('member.createAgent', { code: syncCode, name, scopes });
+    setBusy('');
+    if (!r.ok) { setErr(r.error); return; }
+    setMade({ name: r.agent.agent.name, key: r.key });
+    setOpen(false); setName(''); setScopes([]);
+    await onRefresh();
+  };
+  const remove = async (linkId) => {
+    if (confirmRemove !== linkId) { setConfirmRemove(linkId); setTimeout(() => setConfirmRemove(''), 3500); return; }
+    setBusy('remove'); setErr('');
+    const r = await eliteApi('member.unlink', { code: syncCode, linkId });
+    setBusy(''); setConfirmRemove('');
+    if (!r.ok) { setErr(r.error); return; }
+    await onRefresh();
+  };
+  return (
+    <div className="mt-5 pt-4" style={{ borderTop: `1px solid ${T.border}` }}>
+      <Label style={{ marginBottom: 8 }}>AI assistants</Label>
+      {made && (
+        <div className="rounded-xl p-3 mb-3" style={{ background: T.bg, border: '1px solid rgba(203,255,58,0.35)' }}>
+          <div className="text-sm mb-1" style={{ color: T.text, fontWeight: 700 }}>{made.name}’s key — copy it now</div>
+          <div className="flex items-center gap-2 mb-2">
+            <div className="flex-1 min-w-0 break-all" style={{ ...mono, fontSize: 12, color: T.lime }} data-agent-key>{made.key}</div>
+            <CopyBtn text={made.key} />
+          </div>
+          <Note>This is the only time it is shown. Put it in the MacroForge MCP server’s settings as MACROFORGE_AGENT_KEY (the server’s README shows how for Claude Desktop and Claude Code). Anyone with this key gets what you ticked, until you remove it here.</Note>
+          <button onClick={() => setMade(null)} className="text-xs mt-2" style={{ color: T.faint }}>I’ve saved it</button>
+        </div>
+      )}
+      {agents.length === 0 && !open && <Note style={{ marginBottom: 10 }}>None connected. An assistant such as Claude can read the parts of your data you choose, and add to them if you let it.</Note>}
+      <div className="flex flex-col gap-2 mb-3">
+        {agents.map((a) => (
+          <div key={a.linkId} className="rounded-xl p-3" style={{ background: T.panel2, border: `1px solid ${T.border}` }}>
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-sm truncate" style={{ color: T.text, fontWeight: 700 }}>{agentLabel(a.agent.name)}</div>
+                <div style={{ fontSize: 11, color: T.faint }}>connected {shortDate(a.created)}</div>
+              </div>
+              <SmallBtn danger onClick={() => remove(a.linkId)} disabled={busy === 'remove'}>
+                <X size={12} /> {confirmRemove === a.linkId ? 'Tap again' : 'Remove'}
+              </SmallBtn>
+            </div>
+            <Note style={{ marginTop: 6 }}>{describeAccess([], [a])}</Note>
+          </div>
+        ))}
+      </div>
+      {open ? (
+        <div className="rounded-xl p-3" style={{ background: T.bg, border: `1px solid ${T.borderHi}` }}>
+          <Label style={{ marginBottom: 4 }}>Name it</Label>
+          <div className="mb-3"><TextField value={name} onChange={setName} placeholder="e.g. Claude Desktop" /></div>
+          <Note style={{ marginBottom: 8 }}>Tick what it can see and do. It never gets your sync code.</Note>
+          <div className="flex flex-col gap-2 mb-3">
+            {AGENT_SCOPES.map((s) => (
+              <button key={s.id} onClick={() => toggle(s.id)} className="flex items-start gap-2 text-left" data-agent-scope={s.id}>
+                <span className="flex items-center justify-center rounded shrink-0" style={{ width: 16, height: 16, marginTop: 1, border: `1.5px solid ${scopes.includes(s.id) ? T.lime : T.borderHi}`, background: scopes.includes(s.id) ? T.lime : 'transparent' }}>
+                  {scopes.includes(s.id) && <Check size={11} style={{ color: '#0c0c0e' }} strokeWidth={3} />}
+                </span>
+                <span className="text-xs" style={{ color: T.muted, lineHeight: 1.45 }}>
+                  <span style={{ color: s.kind === 'change' ? T.orange : T.text, fontWeight: 700 }}>{s.kind === 'change' ? 'Change: ' : 'See: '}</span>
+                  <b style={{ color: T.text }}>{s.label}</b> — {s.detail}
+                </span>
+              </button>
+            ))}
+          </div>
+          {scopes.length > 0 && <Note style={{ marginBottom: 10, color: T.muted }}>{describeAccess([], [{ agent: { name: name || 'The assistant' }, scopes }])}</Note>}
+          <div className="flex gap-2">
+            <button onClick={() => { setOpen(false); setErr(''); }} className="flex-1 rounded-xl py-2.5 text-sm" style={{ background: T.panel2, border: `1px solid ${T.border}`, color: T.muted, fontWeight: 700 }}>Cancel</button>
+            <div className="flex-1"><PrimaryBtn onClick={create} full dim={!scopes.length || !name.trim()}>{busy === 'create' ? 'Making the key…' : 'Make the key'}</PrimaryBtn></div>
+          </div>
+        </div>
+      ) : agents.length < 3 && (
+        <SmallBtn onClick={() => { setOpen(true); setMade(null); }}><KeyRound size={12} /> Connect an AI assistant</SmallBtn>
+      )}
+      <Err>{err}</Err>
+    </div>
+  );
+}
+
 /* ================= Coach tab: what the trainer set ================= */
-export function TrainerCoachCard({ targetsInfo, assignments, links, onFollowTrainer, onDismiss }) {
-  const ids = links.map((l) => l.trainer.id);
+export function TrainerCoachCard({ targetsInfo, assignments, links, agents = [], onFollowTrainer, onDismiss }) {
+  const ids = [...links.map((l) => l.trainer.id), ...agents.map((a) => a.agent.id)];
   const items = activeAssignments(assignments, ids);
   const goals = items.filter((a) => a.kind === 'goal');
   const notes = items.filter((a) => a.kind === 'note');
   const t = targetsInfo.trainer;
-  const names = links.map((l) => l.trainer.name).join(' & ');
+  const names = [...links.map((l) => l.trainer.name), ...agents.map((a) => agentLabel(a.agent.name))].join(' & ');
   return (
     <Card style={{ borderColor: 'rgba(203,255,58,0.35)' }}>
       <div className="flex items-center gap-2 mb-2"><Users size={15} style={{ color: T.lime }} /><Label>From {names}</Label></div>
@@ -279,7 +375,7 @@ export function TrainerCoachCard({ targetsInfo, assignments, links, onFollowTrai
           ))}
         </div>
       )}
-      <Note style={{ marginTop: 10 }}>{describeAccess(links)}</Note>
+      <Note style={{ marginTop: 10 }}>{describeAccess(links, agents)}</Note>
     </Card>
   );
 }
@@ -497,6 +593,7 @@ function ClientPanel({ acct, client, onBack }) {
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState('');
   const [tab, setTab] = useState('summary');
+  const [editing, setEditing] = useState(null); // one of his own workouts, being corrected
   const [confirmRemove, setConfirmRemove] = useState(false);
   // a paused client (Elite lapsed) shows only the reason and "Remove client"
   const [paused, setPaused] = useState(client.eliteActive === false);
@@ -534,12 +631,26 @@ function ClientPanel({ acct, client, onBack }) {
   return (
     <div>
       <button onClick={onBack} className="flex items-center gap-1 text-xs mb-3" style={{ color: T.faint }}><ChevronLeft size={14} /> All clients</button>
-      <div className="flex gap-1.5 mb-3 overflow-x-auto" data-noswipe>{tabs.map((x) => <Chip key={x.id} active={tab === x.id} onClick={() => { setTab(x.id); setMsg(''); setErr(''); }}>{x.label}</Chip>)}</div>
+      <div className="flex gap-1.5 mb-3 overflow-x-auto" data-noswipe>{tabs.map((x) => <Chip key={x.id} active={tab === x.id} onClick={() => { setTab(x.id); setEditing(null); setMsg(''); setErr(''); }}>{x.label}</Chip>)}</div>
       {msg && <div className="flex items-center gap-1.5 text-xs mb-2" style={{ color: T.lime }}><Check size={13} /> {msg}</div>}
       <Err>{err}</Err>
       {busy === 'load' && !data && <Note>Loading…</Note>}
-      {tab === 'summary' && s && <ClientSummary s={s} synced={data.synced} unit={unit} onRemoveAssignment={(id) => run('trainer.removeAssignment', { assignmentId: id }, 'Removed.')} canEdit={can('set_targets')} />}
-      {tab === 'workout' && <WorkoutForm unit={unit} busy={busy === 'trainer.logWorkout'} onSave={(workout) => run('trainer.logWorkout', { workout }, `Workout logged to ${client.memberName}’s Train tab.`)} />}
+      {tab === 'summary' && s && (
+        <ClientSummary s={s} synced={data.synced} unit={unit} onRemoveAssignment={(id) => run('trainer.removeAssignment', { assignmentId: id }, 'Removed.')} canEdit={can('set_targets')}
+          onEditWorkout={can('log_workouts') ? (w) => { setEditing(w); setTab('workout'); setMsg(''); setErr(''); } : null}
+          onRemoveWorkout={can('log_workouts') ? (id) => run('trainer.removeWorkout', { workoutId: id }, `Workout removed from ${client.memberName}’s Train tab.`) : null}
+          onRemoveShopping={can('add_shopping') ? (id) => run('trainer.removeShopping', { itemId: id }, `Removed from ${client.memberName}’s shopping list.`) : null} />
+      )}
+      {tab === 'workout' && (
+        <WorkoutForm key={editing ? editing.id : 'new'} initial={editing} unit={unit} busy={busy === 'trainer.logWorkout' || busy === 'trainer.editWorkout'}
+          onCancel={editing ? () => { setEditing(null); setTab('summary'); } : null}
+          onSave={async (workout) => {
+            if (!editing) return run('trainer.logWorkout', { workout }, `Workout logged to ${client.memberName}’s Train tab.`);
+            const ok = await run('trainer.editWorkout', { workoutId: editing.id, workout }, `Workout updated on ${client.memberName}’s Train tab.`);
+            if (ok) { setEditing(null); setTab('summary'); }
+            return ok;
+          }} />
+      )}
       {tab === 'targets' && <TargetsForm s={s} busy={busy} onTargets={(d) => run('trainer.assign', { kind: 'targets', data: d }, `Targets set. ${client.memberName}’s Coach now uses them.`)} onGoal={(d) => run('trainer.assign', { kind: 'goal', data: d }, 'Goal added.')} onNote={(d) => run('trainer.assign', { kind: 'note', data: d }, 'Note added.')} />}
       {tab === 'shopping' && <ShoppingForm busy={busy === 'trainer.addShopping'} onSave={(items) => run('trainer.addShopping', { items }, `Added to ${client.memberName}’s shopping list.`)} />}
       <div className="mt-5 pt-3" style={{ borderTop: `1px solid ${T.border}` }}>
@@ -552,9 +663,13 @@ function ClientPanel({ acct, client, onBack }) {
   );
 }
 
-function ClientSummary({ s, synced, unit, onRemoveAssignment, canEdit }) {
+function ClientSummary({ s, synced, unit, onRemoveAssignment, canEdit, onEditWorkout, onRemoveWorkout, onRemoveShopping }) {
+  const [confirm, setConfirm] = useState('');
+  const twoTap = (id, fn) => { if (confirm !== id) { setConfirm(id); setTimeout(() => setConfirm(''), 3500); return; } setConfirm(''); fn(); };
   if (!synced) return <Note>This client hasn’t synced any data yet. Ask them to open MacroForge with sync on.</Note>;
   const f = s.food;
+  const mine = s.yourWorkouts || [];
+  const items = s.yourShopping || [];
   return (
     <div className="flex flex-col gap-3">
       {f && (
@@ -606,6 +721,35 @@ function ClientSummary({ s, synced, unit, onRemoveAssignment, canEdit }) {
         </Card>
       )}
       {!s.food && !s.weight && !s.training && <Note>This client hasn’t shared any of their data with you — only what you set is shown.</Note>}
+      {onEditWorkout && mine.length > 0 && (
+        <Card style={{ padding: 12 }}>
+          <Label style={{ marginBottom: 6 }}>Sessions you logged · last 30 days</Label>
+          {mine.map((w, i) => (
+            <div key={w.id} className="flex items-center justify-between gap-2 py-1" style={{ borderTop: i ? `1px solid ${T.border}` : 'none' }} data-your-workout={w.id}>
+              <div className="min-w-0">
+                <div className="text-sm truncate" style={{ color: T.text, fontWeight: 600 }}>{w.title || 'Session'}</div>
+                <div className="text-xs" style={{ color: T.faint }}>{fmtDate(w.date, { month: 'short', day: 'numeric' })} · {w.exercises.length} exercises{w.editedAt ? ` · edited ${shortDate(w.editedAt)}` : ''}</div>
+              </div>
+              <div className="flex gap-1.5 shrink-0">
+                <SmallBtn onClick={() => onEditWorkout(w)}>Edit</SmallBtn>
+                <SmallBtn danger onClick={() => twoTap(`w:${w.id}`, () => onRemoveWorkout(w.id))}>{confirm === `w:${w.id}` ? 'Tap again' : <Trash2 size={12} />}</SmallBtn>
+              </div>
+            </div>
+          ))}
+        </Card>
+      )}
+      {onRemoveShopping && items.length > 0 && (
+        <Card style={{ padding: 12 }}>
+          <Label style={{ marginBottom: 6 }}>Your items still on their list</Label>
+          {items.map((g, i) => (
+            <div key={g.id} className="flex items-center justify-between gap-2 py-1" style={{ borderTop: i ? `1px solid ${T.border}` : 'none' }} data-your-item={g.id}>
+              <div className="text-sm truncate" style={{ color: T.text }}>{g.name}{g.qty && g.qty !== 1 ? ` ×${g.qty}` : ''} <span className="text-xs" style={{ color: T.faint }}>· {g.category}</span></div>
+              <SmallBtn danger onClick={() => twoTap(`g:${g.id}`, () => onRemoveShopping(g.id))}>{confirm === `g:${g.id}` ? 'Tap again' : <Trash2 size={12} />}</SmallBtn>
+            </div>
+          ))}
+          <Note style={{ marginTop: 6 }}>Once they tick an item off, it stays on their list.</Note>
+        </Card>
+      )}
       {s.assignments.length > 0 && (
         <Card style={{ padding: 12 }}>
           <Label style={{ marginBottom: 6 }}>What you’ve set</Label>
@@ -625,10 +769,13 @@ function ClientSummary({ s, synced, unit, onRemoveAssignment, canEdit }) {
   );
 }
 
-function WorkoutForm({ unit, busy, onSave }) {
-  const [date, setDate] = useState(todayISO());
-  const [title, setTitle] = useState('');
-  const [exs, setExs] = useState([blankEx()]);
+function WorkoutForm({ unit, busy, onSave, initial, onCancel }) {
+  // correcting a session he logged starts from what is on record
+  const [date, setDate] = useState(initial ? initial.date : todayISO());
+  const [title, setTitle] = useState(initial ? initial.title || '' : '');
+  const [exs, setExs] = useState(() => (initial && initial.exercises.length
+    ? initial.exercises.map((x) => ({ name: x.name, sets: x.sets.length ? x.sets.map((st) => ({ weight: st.weight ? String(st.weight) : '', reps: st.reps ? String(st.reps) : '' })) : [blankSet()] }))
+    : [blankEx()]));
   const upd = (i, patch) => setExs((xs) => xs.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   const updSet = (i, k, patch) => setExs((xs) => xs.map((x, j) => (j === i ? { ...x, sets: x.sets.map((st, m) => (m === k ? { ...st, ...patch } : st)) } : x)));
   const save = async () => {
@@ -658,7 +805,11 @@ function WorkoutForm({ unit, busy, onSave }) {
         </div>
       ))}
       <button onClick={() => setExs((xs) => [...xs, blankEx()])} className="rounded-lg py-2 text-xs flex items-center justify-center gap-1" style={{ background: T.panel2, border: `1px solid ${T.border}`, color: T.muted, fontWeight: 600 }}><Plus size={12} /> Add exercise</button>
-      <PrimaryBtn onClick={save} full dim={!exs.some((x) => x.name.trim())}><Dumbbell size={15} /> {busy ? 'Saving…' : 'Log workout'}</PrimaryBtn>
+      {initial && <Note style={{ color: T.muted }}>Correcting “{initial.title || 'Session'}” from {fmtDate(initial.date, { month: 'short', day: 'numeric' })}. It stays marked as logged by you, with the edit date.</Note>}
+      <div className="flex gap-2">
+        {onCancel && <button onClick={onCancel} className="flex-1 rounded-xl py-2.5 text-sm" style={{ background: T.panel2, border: `1px solid ${T.border}`, color: T.muted, fontWeight: 700 }}>Cancel</button>}
+        <div className="flex-1"><PrimaryBtn onClick={save} full dim={!exs.some((x) => x.name.trim())}><Dumbbell size={15} /> {busy ? 'Saving…' : initial ? 'Save changes' : 'Log workout'}</PrimaryBtn></div>
+      </div>
       <Note>Weights in {unit}, the client’s unit. It appears on their Train tab marked as logged by you.</Note>
     </div>
   );
@@ -737,5 +888,100 @@ function ShoppingForm({ busy, onSave }) {
       <PrimaryBtn onClick={save} full dim={!items.some((x) => x.name.trim())}><ShoppingCart size={15} /> {busy ? 'Adding…' : 'Add to their list'}</PrimaryBtn>
       <Note>Macros are per serving and optional. Items show on their Plan tab’s shopping list with your name.</Note>
     </div>
+  );
+}
+
+/* ================= Settings → Elite admin (developer mode only) =================
+   Shown only with the developer token (#admin=…). Every action is checked
+   against ADMIN_TOKEN on the server; this screen holds no rule of its own. */
+const STATUS_LABEL = { unused: 'Not used yet', active: 'Active', paused: 'Paused', lapsed: 'Ended (date passed)', ended: 'Ended (synced copy deleted)', gone: 'Gone' };
+export function EliteAdminModal({ open, onClose, token }) {
+  const [count, setCount] = useState('1');
+  const [days, setDays] = useState('');
+  const [minted, setMinted] = useState(null); // {codes, days} — shown once
+  const [codes, setCodes] = useState(null);
+  const [trainers, setTrainers] = useState(null);
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const load = async () => {
+    setBusy('load'); setErr('');
+    const [c, t] = await Promise.all([eliteApi('admin.listCodes', { token }), eliteApi('admin.listTrainers', { token })]);
+    setBusy('');
+    if (!c.ok || !t.ok) { setErr((!c.ok ? c : t).error); return; }
+    setCodes(c.codes); setTrainers(t.trainers);
+  };
+  useEffect(() => { if (open) load(); else { setMinted(null); setConfirm(''); } }, [open]);
+  const mint = async () => {
+    if (busy) return;
+    setBusy('mint'); setErr('');
+    const r = await eliteApi('admin.mintCodes', { token, count: num(count) || 1, ...(num(days) > 0 ? { days: num(days) } : {}) });
+    setBusy('');
+    if (!r.ok) { setErr(r.error); return; }
+    setMinted({ codes: r.codes, days: r.days });
+    load();
+  };
+  const setActive = async (id, active) => {
+    setBusy(`set:${id}`); setErr('');
+    const r = await eliteApi('admin.setElite', { token, codeId: id, active });
+    setBusy('');
+    if (!r.ok) { setErr(r.error); return; }
+    load();
+  };
+  const removeTrainer = async (code) => {
+    if (confirm !== code) { setConfirm(code); setTimeout(() => setConfirm(''), 3500); return; }
+    setBusy(`rm:${code}`); setErr(''); setConfirm('');
+    const r = await eliteApi('admin.removeTrainer', { token, trainerCode: code });
+    setBusy('');
+    if (!r.ok) { setErr(r.error); return; }
+    load();
+  };
+  const day = (iso) => (iso ? shortDate(iso) : '—');
+  return (
+    <Modal open={open} onClose={onClose} title="Elite admin" icon={<Crown size={16} style={{ color: T.lime }} />}>
+      <Label style={{ marginBottom: 6 }}>Make Elite codes</Label>
+      <div className="grid grid-cols-2 gap-2 mb-2">
+        <div><Note>How many (up to 20)</Note><div className="mt-1"><NumField value={count} onChange={setCount} align="center" /></div></div>
+        <div><Note>Days (blank = no end)</Note><div className="mt-1"><NumField value={days} onChange={setDays} align="center" placeholder="—" /></div></div>
+      </div>
+      <SmallBtn onClick={mint} disabled={!!busy}><Plus size={12} /> {busy === 'mint' ? 'Making…' : 'Make codes'}</SmallBtn>
+      {minted && (
+        <div className="rounded-xl p-3 mt-3" style={{ background: T.bg, border: '1px solid rgba(203,255,58,0.35)' }}>
+          <div className="text-xs mb-2" style={{ color: T.lime, fontWeight: 700 }}>Copy these now — they are not shown again{minted.days ? ` · ${minted.days} days each` : ' · no end date'}</div>
+          {minted.codes.map((c) => (
+            <div key={c} className="flex items-center justify-between gap-2 py-0.5"><span style={{ ...mono, fontSize: 12, color: T.text }} data-minted-code>{c}</span><CopyBtn text={c} /></div>
+          ))}
+        </div>
+      )}
+      <div className="flex items-center justify-between mt-5 mb-2">
+        <Label>Codes</Label>
+        <button onClick={load} className="text-xs flex items-center gap-1" style={{ color: T.faint }}><RefreshCw size={12} /> refresh</button>
+      </div>
+      {codes && codes.length === 0 && <Note>No codes made since the list began.</Note>}
+      {codes && codes.map((c) => (
+        <div key={c.id} className="flex items-center justify-between gap-2 py-1.5" style={{ borderTop: `1px solid ${T.border}` }} data-code-row={c.label}>
+          <div className="min-w-0">
+            <div style={{ ...mono, fontSize: 12, color: T.text }}>#{c.label} · <span style={{ color: c.status === 'active' ? T.lime : T.muted }}>{STATUS_LABEL[c.status] || c.status}</span></div>
+            <div className="text-xs" style={{ color: T.faint }}>made {day(c.minted)}{c.days ? ` · ${c.days} days` : ''} · used {day(c.redeemed)}{c.until ? ` · until ${day(c.until)}` : ''}</div>
+          </div>
+          {(c.status === 'active') && <SmallBtn danger onClick={() => setActive(c.id, false)} disabled={!!busy}><Pause size={12} /> Pause</SmallBtn>}
+          {(c.status === 'paused' || c.status === 'lapsed') && <SmallBtn onClick={() => setActive(c.id, true)} disabled={!!busy}><Play size={12} /> Resume</SmallBtn>}
+        </div>
+      ))}
+      <Note style={{ marginTop: 6 }}>A code is shown once, when it is made; here it is the start of its fingerprint. Codes made before this list existed are not on it — pause those with their code (admin.setElite). Pausing deletes nothing; resuming a code whose date has passed makes it open-ended.</Note>
+      <Label style={{ marginTop: 18, marginBottom: 6 }}>Trainers</Label>
+      {trainers && trainers.length === 0 && <Note>No trainer accounts.</Note>}
+      {trainers && trainers.map((t) => (
+        <div key={t.id} className="flex items-center justify-between gap-2 py-1.5" style={{ borderTop: `1px solid ${T.border}` }} data-trainer-row={t.code}>
+          <div className="min-w-0">
+            <div className="text-sm truncate" style={{ color: T.text, fontWeight: 600 }}>{t.name}</div>
+            <div style={{ ...mono, fontSize: 11, color: T.faint }}>{t.code} · {t.clients} client{t.clients === 1 ? '' : 's'} · since {day(t.created)}</div>
+          </div>
+          <SmallBtn danger onClick={() => removeTrainer(t.code)} disabled={!!busy}><UserMinus size={12} /> {confirm === t.code ? 'Tap again' : 'Remove'}</SmallBtn>
+        </div>
+      ))}
+      <Err>{err}</Err>
+      {busy === 'load' && <Note style={{ marginTop: 6 }}>Loading…</Note>}
+    </Modal>
   );
 }

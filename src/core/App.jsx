@@ -25,7 +25,7 @@ import { generatePlan, takeFromPantry, returnToPantry, reconcileTaken, recipeCon
 import { remainingGap } from '../lib/pyramid';
 import { DEFAULT_MEALS, DEFAULT_SHOPPING, addMeal, kindForTime, migrateMeals, minutesOf, slotsOf, dueMealReminders, dueNudges, dueShoppingReminder, fireKey } from '../lib/reminders';
 import { makeSyncCode, normSyncCode, threeWayMerge, joinMerge, payloadsEqual, planPull, shouldMerge, SYNC_STORES } from '../lib/sync';
-import { resolveTargets, describeAccess, memberStamp } from '../lib/elite.js';
+import { resolveTargets, describeAccess, memberStamp, newFromTrainers, newsLine } from '../lib/elite.js';
 import { makeStarterLibrary, upgradeStarterLibrary, mergeStarterLibrary, STARTER_FOODS, STARTER_RECIPES } from '../lib/starter';
 import { trackOnce, trackDaily, hasFired } from '../lib/track';
 import { storage } from '../storage';
@@ -39,7 +39,35 @@ const EliteModal = lazyElite('EliteModal');
 const TrainerModal = lazyElite('TrainerModal');
 const TrainerCoachCard = lazyElite('TrainerCoachCard');
 const CoachChat = lazyElite('CoachChat');
+const EliteAdminModal = lazyElite('EliteAdminModal');
 import { T, MACROS, MK, display, mono } from './tokens';
+
+/* "New from <trainer>": what a trainer or assistant added since this device
+   last looked, from the records alone. Nothing for anyone without one. */
+function TrainerNewsCard({ rows, onDismiss }) {
+  if (!rows || !rows.length) return null;
+  return (
+    <Card style={{ borderColor: 'rgba(203,255,58,0.35)', padding: 12 }}>
+      <div className="flex items-start gap-2">
+        <Users size={15} style={{ color: T.lime, marginTop: 2, flexShrink: 0 }} />
+        <div className="flex-1 min-w-0">
+          {rows.slice(0, 3).map((r) => (
+            <div key={r.name} className="text-sm" style={{ color: T.text, lineHeight: 1.45 }}>
+              <b>New from {r.name}:</b> <span style={{ color: T.muted }}>{newsLine(r)}</span>
+            </div>
+          ))}
+          <div className="text-xs mt-1" style={{ color: T.faint }}>Workouts are on the Train tab, shopping on the Plan tab, targets, goals and notes on the Coach tab.</div>
+        </div>
+        <button onClick={onDismiss} className="text-xs shrink-0 rounded-lg px-2.5 py-1" style={{ color: T.lime, fontWeight: 700, border: `1px solid ${T.border}` }}>Got it</button>
+      </div>
+    </Card>
+  );
+}
+
+/* The sync code a device registers its push subscription under, so a
+   trainer's change can reach it. Set by the app only while Elite is on with
+   sync; null for everyone else, whose subscription request is unchanged. */
+let pushMemberCode = null;
 
 /* Recharts loads in its own lazy chunk — see Charts.jsx */
 const lazyChart = (name) => React.lazy(() => import('./Charts.jsx').then((m) => ({ default: m[name] })));
@@ -1508,12 +1536,13 @@ function GoalWizard({ open, onClose, settings, setSettings, seedTdee, stamp = ()
     </Modal>
   );
 }
-function CoachView({ settings, setSettings, log, workouts, weights, setWeights, targetsInfo, elite, assignments, setAssignments, syncCode, chatLog, setChatLog }) {
+function CoachView({ settings, setSettings, log, workouts, weights, setWeights, targetsInfo, elite, assignments, setAssignments, syncCode, chatLog, setChatLog, news }) {
   const goals = settings.goals;
   /* Elite with a linked trainer: whose targets are in force (see resolveTargets).
      For everyone else trainerTargets is false and the Coach is exactly as before. */
   const trainerTargets = !!targetsInfo && targetsInfo.source === 'trainer';
   const eliteLinks = elite && elite.active ? elite.links || [] : [];
+  const eliteAgents = elite && elite.active ? elite.agents || [] : [];
   const unit = settings.unit || 'lb';
   const [wizard, setWizard] = useState(false);
   const [range, setRange] = useState(14);
@@ -1605,9 +1634,10 @@ function CoachView({ settings, setSettings, log, workouts, weights, setWeights, 
   const dismissAssignment = (id) => setAssignments((as) => as.filter((a) => a.id !== id));
   return (
     <div className="flex flex-col gap-3 fadein">
-      {eliteLinks.length > 0 && (
+      {news}
+      {(eliteLinks.length > 0 || eliteAgents.length > 0) && (
         <Suspense fallback={null}>
-          <TrainerCoachCard targetsInfo={targetsInfo} assignments={assignments} links={eliteLinks} onFollowTrainer={followTrainer} onDismiss={dismissAssignment} />
+          <TrainerCoachCard targetsInfo={targetsInfo} assignments={assignments} links={eliteLinks} agents={eliteAgents} onFollowTrainer={followTrainer} onDismiss={dismissAssignment} />
         </Suspense>
       )}
       {elite && elite.active && syncCode && (
@@ -1875,10 +1905,16 @@ async function subscribeToPush(meals, nudge, shopping) {
   try {
     const reg = await navigator.serviceWorker.ready;
     const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8(pub) });
+    /* read after the awaits, so the render that turned reminders on has
+       normally set it; if not, the registration effect in App sends it the
+       next time the app loads, since mf2_pushMember is not set below */
+    const member = pushMemberCode;
     const res = await fetch('/api/push/subscribe', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sub: sub.toJSON(), meals, nudge, shopping: shopping || null, tzOffsetMin: new Date().getTimezoneOffset() }),
+      body: JSON.stringify({ sub: sub.toJSON(), meals, nudge, shopping: shopping || null, tzOffsetMin: new Date().getTimezoneOffset(), ...(member ? { syncCode: member } : {}) }),
     });
+    // what the server now holds for this device (removeItem creates nothing for a non-Elite device)
+    if (res.ok) { try { if (member) localStorage.setItem('mf2_pushMember', member); else localStorage.removeItem('mf2_pushMember'); } catch {} }
     return { ok: res.ok, why: res.ok ? '' : `server ${res.status}` };
   } catch (e) { return { ok: false, why: String(e && e.message || e) }; }
 }
@@ -2416,7 +2452,7 @@ function FeedbackModal({ open, onClose }) {
     </Modal>
   );
 }
-function SettingsModal({ open, onClose, onManageLibrary, onManageRecipes, onManageSchedule, onManageSync, syncLinked, onSendFeedback, onViewReports, hasAdmin, onExport, onImport, onCopyList, onClearAll, onAddStarterPack, onGetUpdates, foodCount, recipeCount, logCount, onElite, eliteSub, onTrainer, trainerSub, accessLine }) {
+function SettingsModal({ open, onClose, onManageLibrary, onManageRecipes, onManageSchedule, onManageSync, syncLinked, onSendFeedback, onViewReports, hasAdmin, onExport, onImport, onCopyList, onClearAll, onAddStarterPack, onGetUpdates, foodCount, recipeCount, logCount, onElite, eliteSub, onTrainer, trainerSub, accessLine, onEliteAdmin }) {
   const [confirm, setConfirm] = useState(false);
   const [copied, setCopied] = useState(false);
   const fileRef = useRef(null);
@@ -2440,6 +2476,7 @@ function SettingsModal({ open, onClose, onManageLibrary, onManageRecipes, onMana
         {onGetUpdates && <Row icon={<Bell size={18} />} label="Updates & photo scans" sub="Add your email for beta news and 30 photo scans a day" onClick={onGetUpdates} right={<ChevronRight size={16} style={{ color: T.faint }} />} />}
         <Row icon={<MessageSquare size={18} />} label="Send feedback" sub="Bugs, walls, wishes — straight to the builder" onClick={onSendFeedback} right={<ChevronRight size={16} style={{ color: T.faint }} />} />
         {hasAdmin && <Row icon={<ScanLine size={18} />} label="Unknown-food reports" sub="Developer — barcodes the app had no knowledge of" onClick={onViewReports} right={<ChevronRight size={16} style={{ color: T.faint }} />} />}
+        {hasAdmin && onEliteAdmin && <Row icon={<Crown size={18} />} label="Elite admin" sub="Developer — Elite codes, members and trainers" onClick={onEliteAdmin} right={<ChevronRight size={16} style={{ color: T.faint }} />} />}
         {onAddStarterPack && <Row icon={<Sparkles size={18} />} label="Add the starter pack" sub={`${STARTER_FOODS.length} whole foods + ${STARTER_RECIPES.length} meals — skips anything you already have`} onClick={onAddStarterPack} />}
         <Row icon={<Download size={18} />} label="Export all data (JSON)" sub="Download a backup of everything" onClick={onExport} />
         <Row icon={<Upload size={18} />} label="Import data (JSON)" sub="Restore a v1 or v2 backup" onClick={() => fileRef.current && fileRef.current.click()} />
@@ -2670,14 +2707,30 @@ export default function App() {
   /* Elite status only counts for the sync code it was read for. */
   const elite = eliteState && syncMeta?.code && eliteState.code === syncMeta.code ? eliteState : null;
   const eliteLinks = elite && elite.active ? elite.links || [] : [];
-  const linkedTrainerIds = useMemo(() => eliteLinks.map((l) => l.trainer.id), [elite]);
+  const eliteAgents = elite && elite.active ? elite.agents || [] : [];
+  // an AI assistant the member connected counts like a trainer for what it set
+  const linkedTrainerIds = useMemo(() => [...eliteLinks.map((l) => l.trainer.id), ...eliteAgents.map((a) => a.agent.id)], [elite]);
   /* Whose daily targets are in force. Only an Elite member with a linked
      trainer can get anything but their own; for everyone else effSettings is
      the very same object as settings, so every screen behaves as before. */
   const targetsInfo = useMemo(() => resolveTargets({ settings, assignments, eliteActive: !!elite?.active, linkedTrainerIds }), [settings, assignments, elite, linkedTrainerIds]);
   const effSettings = useMemo(() => (targetsInfo.source === 'trainer' ? { ...settings, goals: targetsInfo.goals } : settings), [settings, targetsInfo]);
-  /* the one sentence every privacy line uses while a trainer is linked */
-  const accessLine = describeAccess(eliteLinks);
+  /* the one sentence every privacy line uses while a trainer or assistant is linked */
+  const accessLine = describeAccess(eliteLinks, eliteAgents);
+  /* "New from <trainer>": since this device last looked (kept on this device
+     only, never synced); a device that has never looked starts a week back */
+  const [trainerSeen, setTrainerSeen] = useState(() => { try { return localStorage.getItem('mf2_trainerSeen') || ''; } catch { return ''; } });
+  const trainerNews = useMemo(
+    () => newFromTrainers({ workouts, groceries, assignments, since: trainerSeen || new Date(Date.now() - 7 * 864e5).toISOString() }),
+    [workouts, groceries, assignments, trainerSeen],
+  );
+  const dismissNews = () => {
+    const newest = trainerNews.reduce((m, r) => Math.max(m, r.latest), 0);
+    const stamp = new Date(Math.max(Date.now(), newest)).toISOString();
+    setTrainerSeen(stamp);
+    try { localStorage.setItem('mf2_trainerSeen', stamp); } catch {}
+  };
+  const [eliteAdminOpen, setEliteAdminOpen] = useState(false);
   /* schedules saved by earlier builds used ids the log never referenced */
   useEffect(() => {
     if (!ready) return;
@@ -3007,7 +3060,7 @@ export default function App() {
       const r = await fetch('/api/elite', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'member.status', code }) });
       if (!r.ok) return null;
       const d = await r.json();
-      const next = { code, active: !!d.elite?.active, since: d.elite?.since || null, until: d.elite?.until || null, links: Array.isArray(d.links) ? d.links : [], at: Date.now() };
+      const next = { code, active: !!d.elite?.active, since: d.elite?.since || null, until: d.elite?.until || null, links: Array.isArray(d.links) ? d.links : [], agents: Array.isArray(d.agents) ? d.agents : [], at: Date.now() };
       setEliteState(next);
       return next;
     } catch { return null; }
@@ -3016,7 +3069,7 @@ export default function App() {
      device holding anything a trainer made asks too. A member who never used
      Elite has none of that, so they still never make this call. */
   const hasTrainerData = assignments.length > 0 || workouts.some((w) => w && w.loggedBy) || groceries.some((g) => g && g.source === 'trainer');
-  const eliteKnown = !!(elite && (elite.active || (elite.links || []).length || elite.since));
+  const eliteKnown = !!(elite && (elite.active || (elite.links || []).length || (elite.agents || []).length || elite.since));
   const eliteAsked = useRef(0);
   useEffect(() => {
     if (!ready || !syncMeta?.code || !(eliteKnown || hasTrainerData)) return;
@@ -3027,6 +3080,36 @@ export default function App() {
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
   }, [ready, syncMeta?.code, eliteKnown || hasTrainerData]);
+  /* A device with notifications on, sync on and Elite on registers its push
+     subscription under its sync code (the server keeps only the hash), so a
+     trainer's change reaches it. It re-registers only when that changes, and
+     a device that never had Elite never makes this call. */
+  const pushWant = elite && elite.active && syncMeta?.code && settings.remind?.enabled ? syncMeta.code : '';
+  pushMemberCode = pushWant || null;
+  useEffect(() => {
+    if (!ready) return;
+    let had = '';
+    try { had = localStorage.getItem('mf2_pushMember') || ''; } catch {}
+    if (had === pushWant) return;
+    // turning notifications off unsubscribes the device itself (Meals & reminders)
+    if (!settings.remind?.enabled && !had) return;
+    let gone = false;
+    (async () => {
+      try {
+        if (!('serviceWorker' in navigator)) return;
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.getSubscription();
+        if (!sub || gone) return;
+        const r = await fetch('/api/push/subscribe', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          // exactly what Meals & reminders sends (MealScheduleModal), so the schedule on the server is unchanged
+          body: JSON.stringify({ sub: sub.toJSON(), meals: mealsOf(settings), nudge: (settings.remind || { nudge: true }).nudge, shopping: settings.shopping || DEFAULT_SHOPPING, tzOffsetMin: new Date().getTimezoneOffset(), ...(pushWant ? { syncCode: pushWant } : {}) }),
+        });
+        if (r.ok) { try { localStorage.setItem('mf2_pushMember', pushWant); } catch {} }
+      } catch {}
+    })();
+    return () => { gone = true; };
+  }, [ready, pushWant]);
   const exportData = () => {
     try {
       const blob = new Blob([JSON.stringify({ app: 'MacroForge', version: 3, exportedAt: new Date().toISOString(), settings, foods, recipes, log, plan, groceries, pantry, water, workouts, routines, weights, assignments }, null, 2)], { type: 'application/json' });
@@ -3045,6 +3128,8 @@ export default function App() {
     setAssignments([]); setChatLog([]);
     // the trainer key opens every client's data: "erases everything" includes it
     setTrainerAcct(null); setEliteState(null);
+    setTrainerSeen('');
+    try { localStorage.removeItem('mf2_trainerSeen'); } catch {}
     setSeedState(''); setSeedVersion(0); setOnboarded(false); // a true fresh start, onboarding included
   };
   const tabs = [
@@ -3147,6 +3232,7 @@ export default function App() {
               onDismiss={() => { setEmailPromptState('dismissed'); try { localStorage.setItem('mf2_emailprompt', 'dismissed'); } catch {} }}
               onKeyRedeemed={() => setInvited(true)} accessLine={accessLine} />
           )}
+          {trainerNews.length > 0 && <div className="mb-3"><TrainerNewsCard rows={trainerNews} onDismiss={dismissNews} /></div>}
           <TodayView settings={effSettings} setSettings={setSettings} log={log} setLog={setLog} foods={foods} recipes={recipes} ensureFood={ensureFood} plan={plan} streak={streak} water={water} setWater={setWater} onConsume={takeStock} onRestore={giveStock} />
           </>
         ) : tab === 'plan' ? (
@@ -3156,7 +3242,8 @@ export default function App() {
         ) : (
           <CoachView settings={effSettings} setSettings={setSettings} log={log} workouts={workouts} weights={weights} setWeights={setWeights}
             targetsInfo={targetsInfo} elite={elite} assignments={assignments} setAssignments={setAssignments}
-            syncCode={syncMeta?.code || ''} chatLog={chatLog} setChatLog={setChatLog} />
+            syncCode={syncMeta?.code || ''} chatLog={chatLog} setChatLog={setChatLog}
+            news={trainerNews.length > 0 ? <TrainerNewsCard rows={trainerNews} onDismiss={dismissNews} /> : null} />
         )}
         </div>
       </div>
@@ -3175,7 +3262,7 @@ export default function App() {
         eliteSub={elite?.active ? (eliteLinks.length ? `On — linked to ${eliteLinks.map((l) => l.trainer.name).join(' & ')}` : 'On — link your trainer') : elite?.since ? 'Paused' : 'Have an Elite code? Enter it here'}
         onTrainer={() => { setSettingsOpen(false); setTrainerOpen(true); }}
         trainerSub={trainerAcct ? `${trainerAcct.name} · ${trainerAcct.code}` : 'Free trainer account — work with your clients'}
-        accessLine={accessLine} />
+        accessLine={accessLine} onEliteAdmin={() => { setSettingsOpen(false); setEliteAdminOpen(true); }} />
       <LibraryModal open={libraryOpen} onClose={() => setLibraryOpen(false)} foods={foods} addFood={addFood} updFood={updFood} delFood={delFood} onAddStarterPack={addStarterPack} />
       <RecipesModal open={recipesOpen} onClose={() => setRecipesOpen(false)} recipes={recipes} setRecipes={setRecipes} foods={foods} onAddStarterPack={addStarterPack} />
       <MealScheduleModal open={scheduleOpen} onClose={() => setScheduleOpen(false)} settings={settings} setSettings={setSettings} />
@@ -3199,6 +3286,11 @@ export default function App() {
       {trainerOpen && (
         <Suspense fallback={null}>
           <TrainerModal open={trainerOpen} onClose={() => setTrainerOpen(false)} acct={trainerAcct} setAcct={setTrainerAcct} />
+        </Suspense>
+      )}
+      {eliteAdminOpen && adminToken && (
+        <Suspense fallback={null}>
+          <EliteAdminModal open={eliteAdminOpen} onClose={() => setEliteAdminOpen(false)} token={adminToken} />
         </Suspense>
       )}
     </div>

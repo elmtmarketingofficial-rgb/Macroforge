@@ -8,7 +8,12 @@ when a broadcast goes out and record that send below.*
 
 ## Unannounced — goes in the next email
 
-*(nothing yet)*
+- **Linking a second device keeps your targets** (7 Dec). Joining a sync code
+  on a new phone used to reset the account's macro targets, water goal and
+  meal times to blank on every device. It now keeps them.
+- **Two new rows in Settings** (7 Dec): "Elite" (enter an Elite code) and
+  "I'm a personal trainer" (a free trainer account). Elite is invite-only
+  for now; whether and how to tell testers about it is Ethan's call.
 
 ---
 

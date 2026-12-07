@@ -341,6 +341,44 @@ Build constraints, from the plan:
 - Every trainer change records who made it and when. Screens that say food
   data stays on the device must say otherwise for a member with a trainer.
 
+**Built and live 7 Dec 2026 (main 98b4ed2).** Both parts of the plan's build
+are in production; the record of how each rule was checked is
+`ELITE-VERIFY.md`.
+
+- **Trainer side.** Settings → "I'm a personal trainer" makes a free trainer
+  account (public `TR-` code, private recovery key). Settings → Elite takes a
+  one-time `EL-` code, then links a trainer by code; the member ticks what the
+  trainer can see and change. The trainer can log workouts, add to the
+  shopping list, and set targets, goals and notes. Each one shows who made it
+  and when. Either side can remove the link. Elite lapsing pauses the
+  trainer, and nothing is deleted.
+- **Coach.** For an Elite member with a trainer, the Coach uses the trainer's
+  newest targets ("Set by <name> · <date>") until the member changes a number
+  themselves. Everyone else's Coach is unchanged (9 of 11 screens
+  text-identical to before; the two differences are the new Settings rows).
+- **Elite coach chat** on the Coach tab: `claude-opus-5`, 40 messages a day,
+  history kept on the device, inverse pyramid and no medical advice in its
+  instructions.
+- **Server:** one new function, `api/elite.js` (12 in all). `api/sync.js` now
+  keeps any store an older cached app leaves out of its push, so an old phone
+  cannot erase trainer data.
+- **Checked:** 224 tests, a 43-step three-device browser run, and a 31-step
+  live test on macroforge.club with throwaway data, deleted afterwards. The
+  live test included the code being refused twice, the trainer paused when
+  Elite pauses, an old-app push keeping the trainer's targets, and one real
+  coach reply.
+- **Defaults the engineer chose, Ethan's to change:** both new Settings rows
+  show to everyone; deleting the synced copy also ends Elite and every
+  trainer link; trainer targets under 1,200 kcal are refused; the chat's
+  privacy note names Anthropic; "Clear all data" also removes a trainer
+  account from the device; limits of 3 trainers per member, 200 clients per
+  trainer, 60 trainer changes per client per day.
+- **Not built yet:** billing (blocked by the rule above), an admin screen (the
+  admin actions are API calls), telling a member when the trainer adds
+  something, editing a trainer-logged workout, a cap on trainer reads, and
+  agent keys (Stage 3, which would extend the read-only MCP server on branch
+  `feat/mcp-server`; see `ELITE-VERIFY.md`).
+
 ---
 
 ## Division of labour

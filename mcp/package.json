@@ -1,0 +1,21 @@
+{
+  "name": "macroforge-mcp",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Read-only MCP server exposing one MacroForge sync code's data to any MCP-speaking AI assistant.",
+  "bin": {
+    "macroforge-mcp": "./server.js"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "vitest": "^2.1.2"
+  }
+}

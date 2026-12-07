@@ -3,9 +3,14 @@
    additions survive, deletions don't resurrect, and same-record conflicts
    resolve to the device you're holding. */
 
+/* `assignments` (7 Dec 2026): targets, goals and notes a member's trainer set,
+   one record each, so they merge by id like everything else. Never folded
+   into `settings`, which merges as one object and would lose them. Copies of
+   the app older than this list drop the store when they push; api/sync.js
+   carries it over so they cannot erase it. */
 export const SYNC_STORES = [
   'foods', 'recipes', 'log', 'plan', 'groceries', 'pantry', 'water',
-  'workouts', 'routines', 'weights',
+  'workouts', 'routines', 'weights', 'assignments',
 ] as const;
 
 export type SyncPayload = {
@@ -92,3 +97,20 @@ export function joinMerge(local: SyncPayload, remote: SyncPayload): SyncPayload 
 }
 
 export const payloadsEqual = (a: SyncPayload | null, b: SyncPayload | null): boolean => eq(a, b);
+
+/** How a device should pull before it pushes. Normally it asks only for
+ *  changes since its own rev. But a snapshot saved by an older build of the
+ *  app has no key for a store this build added (assignments): that device has
+ *  never merged the store, so pushing its empty local copy on an unchanged rev
+ *  would erase what is on the server. It must pull the whole copy and merge
+ *  first, even though the rev has not moved. */
+export function planPull(base: SyncPayload | null | undefined, rev: number): { sinceRev: number; full: boolean } {
+  const b = base || {};
+  const full = (rev || 0) > 0 && SYNC_STORES.some((s) => !Object.prototype.hasOwnProperty.call(b, s));
+  return { sinceRev: full ? -1 : rev || 0, full };
+}
+
+/** Whether a pulled response has to be merged into the device's data. */
+export function shouldMerge(remote: { rev: number; data?: any; unchanged?: boolean }, rev: number, full: boolean): boolean {
+  return !remote.unchanged && !!remote.data && (remote.rev > rev || (full && remote.rev === rev));
+}

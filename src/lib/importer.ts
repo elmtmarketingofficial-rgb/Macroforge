@@ -4,6 +4,7 @@
 export type NormalizedImport = {
   settings?: any; foods?: any[]; recipes?: any[]; log?: any[]; plan?: any[];
   groceries?: any[]; workouts?: any[]; routines?: any[]; weights?: any[];
+  pantry?: any[]; water?: any[]; assignments?: any[];
 };
 
 export function normalizeImport(data: any): NormalizedImport {
@@ -12,7 +13,7 @@ export function normalizeImport(data: any): NormalizedImport {
   if (!isV1) {
     const out: NormalizedImport = {};
     if (data.settings) out.settings = data.settings;
-    for (const k of ['foods', 'recipes', 'log', 'plan', 'groceries', 'pantry', 'water', 'workouts', 'routines', 'weights'] as const) {
+    for (const k of ['foods', 'recipes', 'log', 'plan', 'groceries', 'pantry', 'water', 'workouts', 'routines', 'weights', 'assignments'] as const) {
       if (Array.isArray(data[k])) out[k] = data[k];
     }
     return out;

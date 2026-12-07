@@ -1,0 +1,35 @@
+/* What api/sync.js and api/elite.js both need to agree on: how a sync code
+   becomes a storage key, and the one compare-and-set that every write to a
+   member's synced copy goes through. The underscore keeps Vercel from making
+   this file a function of its own. */
+import { createHash } from 'node:crypto';
+
+export const CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
+export const MAX_BYTES = 900_000;
+
+/** The member's storage key. The raw code never leaves this function. */
+export const syncKeyOf = (code) => createHash('sha256').update(String(code)).digest('hex').slice(0, 32);
+export const keysOf = (h) => ({ rev: `mf:sync:${h}:rev`, data: `mf:sync:${h}:data` });
+export const keysFor = (code) => keysOf(syncKeyOf(code));
+
+/* rev is bumped and the blob replaced only if rev still equals what the writer
+   read; otherwise the negative current rev comes back and nothing is written. */
+export const CAS_LUA =
+  "local cur = tonumber(redis.call('GET', KEYS[1]) or '0') " +
+  "if cur == tonumber(ARGV[1]) then " +
+  "redis.call('SET', KEYS[1], cur + 1) redis.call('SET', KEYS[2], ARGV[2]) " +
+  "return cur + 1 else return -cur end";
+
+/** Old cached copies of the app rebuild their upload from their own list of
+ *  stores and leave out anything newer (assignments, today). Any top-level key
+ *  the stored copy has and the upload lacks is kept, so an old phone pushing
+ *  can never erase what a trainer added. A key that is present — even as an
+ *  empty list — is the device's answer and is taken as sent. */
+export function carryOver(stored, incoming) {
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return incoming;
+  const out = { ...incoming };
+  for (const k of Object.keys(stored)) {
+    if (!Object.prototype.hasOwnProperty.call(incoming, k)) out[k] = stored[k];
+  }
+  return out;
+}

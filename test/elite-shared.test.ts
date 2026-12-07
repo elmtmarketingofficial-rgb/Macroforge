@@ -1,0 +1,141 @@
+/* The rules shared by the app and the server (src/lib/elite.js), and the
+   nutrition maths it repeats from engine.ts pinned to engine.ts's own output. */
+import { describe, it, expect } from 'vitest';
+import * as E from '../src/lib/engine';
+import { CATEGORY_WEIGHT } from '../src/lib/pyramid';
+// @ts-ignore — plain JS module
+import * as L from '../src/lib/elite.js';
+
+const log = [
+  { date: '2026-12-01', servings: 1, protein: 31, carbs: 0, fat: 3.6 },
+  { date: '2026-12-01', servings: '2', protein: 6, carbs: 0.6, fat: 5 },
+  { date: '2026-12-02', servings: 150, protein: 0.027, carbs: 0.28, fat: 0.003 },
+  { date: '2026-12-02', servings: 'x', protein: 10, carbs: 10, fat: 10 },
+];
+const weights = [
+  { date: '2026-11-03', weight: 191.4 }, { date: '2026-11-01', weight: '192' }, { date: '2026-11-10', weight: 0 },
+  { date: '2026-11-17', weight: 189.9 }, { date: '2026-12-01', weight: 188.2 },
+];
+
+describe('maths pinned to engine.ts', () => {
+  it('num, calsFrom, entryMacros', () => {
+    for (const v of [0, '12.5', 'abc', null, undefined, '7g', -3]) expect(L.num(v)).toBe(E.num(v));
+    expect(L.calsFrom(30, '40', 10)).toBe(E.calsFrom(30, '40', 10));
+    expect(L.entryMacros(log)).toEqual(E.entryMacros(log as any));
+  });
+  it('weightTrend', () => {
+    expect(L.weightTrend(weights)).toEqual(E.weightTrend(weights as any));
+  });
+  it('dayScore', () => {
+    const goals = { protein: '150', carbs: '200', fat: '60' };
+    for (const t of [{ protein: 0, carbs: 0, fat: 0 }, { protein: 150, carbs: 200, fat: 60 }, { protein: 100, carbs: 260, fat: 70 }, { protein: 140, carbs: 190, fat: 50 }]) {
+      expect(L.dayScore(t, goals)).toBe(E.dayScore(t, goals));
+    }
+    expect(L.dayScore({ protein: 1, carbs: 1, fat: 1 }, { protein: '', carbs: '', fat: '' })).toBe(E.dayScore({ protein: 1, carbs: 1, fat: 1 }, { protein: '', carbs: '', fat: '' }));
+  });
+  it('the grocery categories are exactly the pyramid’s categories', () => {
+    expect([...L.GROCERY_CATEGORIES].sort()).toEqual(Object.keys(CATEGORY_WEIGHT).sort());
+  });
+});
+
+describe('codes', () => {
+  it('normalise by hand-typing mistakes and refuse anything else', () => {
+    expect(L.normTrainerCode('tr 7k4p 9qx2')).toBe('TR-7K4P-9QX2');
+    expect(L.normTrainerCode('7K4P9QX2')).toBe('TR-7K4P-9QX2');
+    expect(L.normTrainerCode('TR-7K4P-9QX')).toBeNull();
+    expect(L.normEliteCode('el-abcd-efgh-jkmn')).toBe('EL-ABCD-EFGH-JKMN');
+    expect(L.normEliteCode('EL-ABCO-EFGH-JKMN')).toBe('EL-ABC0-EFGH-JKMN');
+    expect(L.normTrainerKey('TK-AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG')).toBe('TK-AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG');
+    expect(L.normTrainerKey('TK-AAAA')).toBeNull();
+  });
+  it('formatCode uses the unambiguous alphabet', () => {
+    const c = L.formatCode(Uint8Array.from({ length: 28 }, (_, i) => i * 9), 'TK', [4, 4, 4, 4, 4, 4, 4]);
+    expect(c).toMatch(/^TK(-[A-Z0-9]{4}){7}$/);
+    expect(c.slice(3)).not.toMatch(/[ILOU]/);
+  });
+});
+
+describe('what a trainer may send', () => {
+  it('workouts: needs a date and a named exercise; numbers are clamped', () => {
+    expect(L.sanitizeWorkout({ date: 'yesterday', exercises: [{ name: 'Row' }] })).toBeNull();
+    expect(L.sanitizeWorkout({ date: '2026-12-07', exercises: [{ name: '  ' }] })).toBeNull();
+    const w = L.sanitizeWorkout({ date: '2026-12-07', title: `Push${String.fromCharCode(0x202e)}`, exercises: [{ name: 'Bench', sets: [{ weight: 99999, reps: '8' }, { weight: 'x', reps: 'y' }, { weight: 135, reps: 5.6 }] }] });
+    expect(w.title).toBe('Push');
+    expect(w.exercises[0].sets).toEqual([{ weight: '2000', reps: '8' }, { weight: '135', reps: '6' }]);
+  });
+  it('shopping: unknown category becomes Other, macros clamped', () => {
+    expect(L.sanitizeGroceryItem({ name: 'Oats', category: 'Cereal', protein: -5, carbs: 5000 })).toEqual({ name: 'Oats', category: 'Other', qty: 1, protein: 0, carbs: 1000, fat: 0 });
+    expect(L.sanitizeGroceryItem({ name: '' })).toBeNull();
+  });
+  it('assignments by kind', () => {
+    expect(L.sanitizeAssignment('targets', { protein: 0, carbs: 0, fat: 0 })).toBeNull();
+    expect(L.sanitizeAssignment('targets', { protein: '180.4', carbs: 210, fat: 70, note: 'cut phase' })).toEqual({ protein: 180, carbs: 210, fat: 70, note: 'cut phase' });
+    expect(L.sanitizeAssignment('goal', { text: 'Squat 225', due: '2027-02-30x' })).toEqual({ text: 'Squat 225' });
+    expect(L.sanitizeAssignment('note', { text: '' })).toBeNull();
+    expect(L.sanitizeAssignment('other', { text: 'x' })).toBeNull();
+  });
+  it('scopes: known ids only, canonical order', () => {
+    expect(L.cleanScopes(['set_targets', 'see_food', 'see_food', 'admin'])).toEqual(['see_food', 'set_targets']);
+    expect(L.cleanScopes('see_food')).toEqual([]);
+  });
+});
+
+describe('resolveTargets: whose targets the Coach uses', () => {
+  const settings = { goals: { protein: '150', carbs: '200', fat: '60' }, goalsAt: '2026-12-01T00:00:00.000Z' };
+  const t1 = { id: 'a1', kind: 'targets', data: { protein: 180, carbs: 220, fat: 70 }, by: { trainerId: 't1', name: 'Dana' }, at: '2026-12-05T00:00:00.000Z' };
+  const t0 = { id: 'a0', kind: 'targets', data: { protein: 170, carbs: 200, fat: 65 }, by: { trainerId: 't1', name: 'Dana' }, at: '2026-11-20T00:00:00.000Z' };
+  it('non-Elite: always the member’s own, even with trainer targets present', () => {
+    const r = L.resolveTargets({ settings, assignments: [t1], eliteActive: false, linkedTrainerIds: ['t1'] });
+    expect(r.source).toBe('member');
+    expect(r.goals).toBe(settings.goals);
+  });
+  it('Elite with a linked trainer: the trainer’s newer targets win, labelled', () => {
+    const r = L.resolveTargets({ settings, assignments: [t0, t1], eliteActive: true, linkedTrainerIds: ['t1'] });
+    expect(r.source).toBe('trainer');
+    expect(r.goals).toEqual({ protein: '180', carbs: '220', fat: '70' });
+    expect(r.trainer.by.name).toBe('Dana');
+  });
+  it('the member’s own later edit wins over older trainer targets (newest wins)', () => {
+    const r = L.resolveTargets({ settings: { ...settings, goalsAt: '2026-12-06T00:00:00.000Z' }, assignments: [t1], eliteActive: true, linkedTrainerIds: ['t1'] });
+    expect(r.source).toBe('member');
+    expect(r.trainer.id).toBe('a1');
+  });
+  it('a member who never edited (no goalsAt) follows the trainer', () => {
+    expect(L.resolveTargets({ settings: { goals: settings.goals }, assignments: [t1], eliteActive: true, linkedTrainerIds: ['t1'] }).source).toBe('trainer');
+  });
+  it('targets from a trainer who is no longer linked are ignored', () => {
+    expect(L.resolveTargets({ settings, assignments: [t1], eliteActive: true, linkedTrainerIds: ['t2'] }).source).toBe('member');
+    expect(L.resolveTargets({ settings, assignments: [t1], eliteActive: true, linkedTrainerIds: [] }).source).toBe('member');
+  });
+});
+
+describe('describeAccess: the privacy sentence', () => {
+  it('names the trainer and says exactly what is shared', () => {
+    const s = L.describeAccess([{ trainer: { name: 'Dana' }, scopes: ['see_food', 'see_training', 'set_targets'] }]);
+    expect(s).toBe('Dana can see your daily food totals and targets and your workouts, and can set targets, goals and notes. Not the foods you log.');
+  });
+  it('a change-only link says nothing is visible', () => {
+    expect(L.describeAccess([{ trainer: { name: 'Dana' }, scopes: ['add_shopping'] }])).toBe('Dana can’t see any of your data, and can add to your shopping list. Not the foods you log.');
+  });
+  it('no links, no sentence', () => {
+    expect(L.describeAccess([])).toBe('');
+  });
+});
+
+describe('summarizeMember', () => {
+  it('only the trainer’s own assignments come back', () => {
+    const blob = { settings: {}, assignments: [
+      { id: 'a', kind: 'note', data: { text: 'mine' }, by: { trainerId: 't1', name: 'Dana' }, at: '2026-12-02T00:00:00Z' },
+      { id: 'b', kind: 'note', data: { text: 'theirs' }, by: { trainerId: 't2', name: 'Lee' }, at: '2026-12-03T00:00:00Z' },
+    ] };
+    const s = L.summarizeMember(blob, { scopes: [], trainerId: 't1', today: '2026-12-07' });
+    expect(s.assignments.map((a: any) => a.id)).toEqual(['a']);
+    expect(s.food).toBeUndefined();
+  });
+  it('an empty or missing copy summarises to zeros, not an error', () => {
+    const s = L.summarizeMember(null, { scopes: ['see_food', 'see_weight', 'see_training'], trainerId: 't1', today: '2026-12-07' });
+    expect(s.food.loggedDays).toBe(0);
+    expect(s.weight.weighIns).toEqual([]);
+    expect(s.training.workouts).toEqual([]);
+  });
+});

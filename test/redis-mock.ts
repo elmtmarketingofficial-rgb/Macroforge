@@ -1,0 +1,92 @@
+/* In-memory stand-in for the Upstash REST helper in api/_store.js: the same
+   call shape — redis('CMD', ...args) — and the same result shapes Upstash
+   returns (strings for GET, integers for counters, 'OK' or null for SET).
+
+   EVAL is not a Lua interpreter: it recognises exactly the one script the
+   server uses (CAS_LUA from api/_sync-core.js) and runs a line-for-line JS
+   copy of it. Any other script throws, so a new script cannot be added to the
+   server without a test noticing. That the real Lua behaves like this copy is
+   checked only against production Redis, not here. */
+// @ts-ignore — plain JS module
+import { CAS_LUA } from '../api/_sync-core.js';
+
+export type RedisFn = (...cmd: any[]) => Promise<any>;
+
+export function createRedisMock() {
+  const kv = new Map<string, string>();
+  const sets = new Map<string, Set<string>>();
+  const calls: any[][] = [];
+  let beforeEval: null | (() => void | Promise<void>) = null;
+
+  const redis: RedisFn = async (...cmd: any[]) => {
+    calls.push(cmd);
+    const [op, ...a] = cmd.map((x, i) => (i === 0 ? String(x).toUpperCase() : x));
+    switch (op) {
+      case 'GET': return kv.has(a[0]) ? kv.get(a[0]) : null;
+      case 'MGET': return a.map((k: string) => (kv.has(k) ? kv.get(k) : null));
+      case 'SET': {
+        const nx = a.slice(2).map((x: any) => String(x).toUpperCase()).includes('NX');
+        if (nx && kv.has(a[0])) return null;
+        kv.set(a[0], String(a[1]));
+        return 'OK';
+      }
+      case 'DEL': {
+        let n = 0;
+        for (const k of a) { if (kv.delete(k)) n++; if (sets.delete(k)) n++; }
+        return n;
+      }
+      case 'INCR': case 'DECR': {
+        const v = Number(kv.get(a[0]) || 0) + (op === 'INCR' ? 1 : -1);
+        kv.set(a[0], String(v));
+        return v;
+      }
+      case 'EXPIRE': return kv.has(a[0]) || sets.has(a[0]) ? 1 : 0;
+      case 'SADD': {
+        const s = sets.get(a[0]) || new Set<string>(); sets.set(a[0], s);
+        let n = 0; for (const m of a.slice(1)) if (!s.has(String(m))) { s.add(String(m)); n++; }
+        return n;
+      }
+      case 'SREM': {
+        const s = sets.get(a[0]); if (!s) return 0;
+        let n = 0; for (const m of a.slice(1)) if (s.delete(String(m))) n++;
+        if (!s.size) sets.delete(a[0]);
+        return n;
+      }
+      case 'SMEMBERS': return [...(sets.get(a[0]) || [])];
+      case 'SCARD': return (sets.get(a[0]) || new Set()).size;
+      case 'EVAL': {
+        if (a[0] !== CAS_LUA) throw new Error('redis-mock: unknown Lua script');
+        if (beforeEval) { const f = beforeEval; beforeEval = null; await f(); }
+        const [revKey, dataKey] = [a[2], a[3]];
+        const cur = Number(kv.get(revKey) || '0');
+        if (cur === Number(a[4])) { kv.set(revKey, String(cur + 1)); kv.set(dataKey, String(a[5])); return cur + 1; }
+        return -cur;
+      }
+      default: throw new Error(`redis-mock: unsupported command ${op}`);
+    }
+  };
+
+  return {
+    redis,
+    kv,
+    sets,
+    calls,
+    /** Run something (e.g. another device's push) just before the next EVAL — a race on demand. */
+    raceBeforeNextEval(f: () => void | Promise<void>) { beforeEval = f; },
+    keys: (prefix: string) => [...kv.keys(), ...sets.keys()].filter((k) => k.startsWith(prefix)),
+  };
+}
+
+/** Minimal Vercel-style req/res pair for driving a handler. */
+export function call(handler: (req: any, res: any) => Promise<any>, req: { method: string; query?: any; body?: any; headers?: any }) {
+  return new Promise<{ status: number; body: any }>((resolve, reject) => {
+    let status = 200;
+    const res: any = {
+      status(s: number) { status = s; return res; },
+      json(b: any) { resolve({ status, body: b }); return res; },
+      end() { resolve({ status, body: null }); return res; },
+      setHeader() { return res; },
+    };
+    Promise.resolve(handler({ headers: {}, ...req }, res)).catch(reject);
+  });
+}

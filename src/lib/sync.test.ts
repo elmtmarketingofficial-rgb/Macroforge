@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { makeSyncCode, normSyncCode, mergeRecords, threeWayMerge } from './sync';
+import { makeSyncCode, normSyncCode, mergeRecords, threeWayMerge, joinMerge } from './sync';
 
 describe('sync codes', () => {
   it('generates XXXX-XXXX-XXXX-XXXX with unambiguous characters', () => {
@@ -87,5 +87,34 @@ describe('threeWayMerge', () => {
     const out = threeWayMerge(base, phone, desktop);
     expect(out.log).toHaveLength(1);
     expect(out.workouts).toHaveLength(1);
+  });
+});
+
+describe('joinMerge (a device joining an existing sync code)', () => {
+  const account = {
+    settings: { unit: 'lb', goals: { protein: '180', carbs: '220', fat: '70' }, waterMl: 3000 },
+    workouts: [{ id: 'w1', name: 'Legs' }], log: [{ id: 'a1', name: 'Rice' }],
+  };
+  const freshPhone = {
+    settings: { unit: 'lb', goals: { protein: '', carbs: '', fat: '' }, waterMl: 2000 },
+    workouts: [], log: [{ id: 'f1', name: 'Coffee' }],
+  };
+  it('control: the old join (empty base) let a fresh phone blank the account targets', () => {
+    // proves the check can come out the other way — this is the live bug
+    expect(threeWayMerge({}, freshPhone as any, account as any).settings.goals.protein).toBe('');
+  });
+  it('keeps the account settings when a fresh phone joins', () => {
+    const out = joinMerge(freshPhone as any, account as any);
+    expect(out.settings.goals.protein).toBe('180');
+    expect(out.settings.waterMl).toBe(3000);
+  });
+  it('still unions records from both devices', () => {
+    const out = joinMerge(freshPhone as any, account as any);
+    expect(out.workouts.map((x: any) => x.id)).toEqual(['w1']);
+    expect(out.log.map((x: any) => x.id).sort()).toEqual(['a1', 'f1']);
+  });
+  it('an account with no settings keeps the joining device settings', () => {
+    const bare = { workouts: account.workouts };
+    expect(joinMerge(account as any, bare as any).settings.goals.protein).toBe('180');
   });
 });

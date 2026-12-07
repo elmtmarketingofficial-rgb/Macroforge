@@ -24,7 +24,7 @@ const nameMatches = (name, q) => {
 import { generatePlan, takeFromPantry, returnToPantry, reconcileTaken, recipeConsumption } from '../lib/planner';
 import { remainingGap } from '../lib/pyramid';
 import { DEFAULT_MEALS, DEFAULT_SHOPPING, addMeal, kindForTime, migrateMeals, minutesOf, slotsOf, dueMealReminders, dueNudges, dueShoppingReminder, fireKey } from '../lib/reminders';
-import { makeSyncCode, normSyncCode, threeWayMerge, payloadsEqual, SYNC_STORES } from '../lib/sync';
+import { makeSyncCode, normSyncCode, threeWayMerge, joinMerge, payloadsEqual, SYNC_STORES } from '../lib/sync';
 import { makeStarterLibrary, upgradeStarterLibrary, mergeStarterLibrary, STARTER_FOODS, STARTER_RECIPES } from '../lib/starter';
 import { trackOnce, trackDaily, hasFired } from '../lib/track';
 import { storage } from '../storage';
@@ -2909,7 +2909,7 @@ export default function App() {
       if (!res.ok) return `Sync server error (${res.status}) — try again.`;
       const remote = await res.json();
       if (!remote.rev || !remote.data) return 'No synced data found for that code — double-check it on the other device.';
-      const merged = threeWayMerge({}, syncRef.current.payload, remote.data);
+      const merged = joinMerge(syncRef.current.payload, remote.data); // the account's settings win; records union
       applyPayload(merged);
       setSyncMeta({ code, rev: remote.rev, base: remote.data, at: Date.now() });
       setNotice('Devices linked — history merged.');

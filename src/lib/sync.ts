@@ -81,4 +81,14 @@ export function threeWayMerge(base: SyncPayload, local: SyncPayload, remote: Syn
   return out;
 }
 
+/** A device joining an existing sync code. Records from both sides are kept
+ *  (pure union), but settings — targets, water goal, meal times — come from
+ *  the account being joined: a fresh phone's blank defaults must never
+ *  overwrite them on every device. Only when the account has no settings at
+ *  all does the joining device's settings stand. */
+export function joinMerge(local: SyncPayload, remote: SyncPayload): SyncPayload {
+  const base: SyncPayload = remote?.settings ? { settings: local?.settings } : {};
+  return threeWayMerge(base, local, remote);
+}
+
 export const payloadsEqual = (a: SyncPayload | null, b: SyncPayload | null): boolean => eq(a, b);

@@ -54,6 +54,7 @@ table used to carry is now cleared.
 |---|---|---|---|---|---|
 | 60d (14 Aug – 13 Oct, all post-`560b76f`) | 3 | 1 | **1** | 0 | 1 |
 | **27d (13 Oct – 9 Nov)** | **0** | **0** | **0** | 0 | 0 |
+| **28d (9 Nov – 7 Dec), gate removed** | **0** | **4** | **0** | 0 | 0 |
 | 90d (all time, pre-fix data contaminated) | 9 events / 5 real rows | 81 | **2** | 0 | 1 |
 
 Signup list holds **5 real addresses** (7 Aug ×2, 14 Aug, 22 Aug, 6 Oct). The
@@ -151,8 +152,8 @@ self-inflicted, and an app store does not fix it. Both are in the table.
 | Item | Owner | Status |
 |---|---|---|
 | **Remove access friction — the invite gate** | Ethan decided, Claude Code built | **done 9 Nov** — gate removed, email now an optional card after first log; verified on production |
-| **Read the open-access funnel** | Claude Code | **due 23 Nov 2026** — first numbers ever taken without the invite gate; they decide whether a store listing is still needed |
-| **Store listing** | Ethan decides | **on hold until the 23 Nov read** (decided 9 Nov). If it goes ahead, iPhone first — see open question 6 |
+| **Read the open-access funnel** | Claude Code | **taken late, 7 Dec** (missed on 23 Nov). 28 days without the gate: 4 people opened the app, 0 signups, **0 food logged**. Too few people to prove much, but install friction no longer explains it — what happens after someone opens the app does |
+| **Store listing** | Ethan decides | **on hold** (decided 9 Nov, pending the read). The 7 Dec read does not make the case for a store: a store fixes installing, and the people who already got in did not log anything. Still his call. If it goes ahead, iPhone first — see open question 6 |
 | Read the funnel post-`560b76f` and record it above | Claude Code | **done 13 Oct, again 9 Nov** |
 | Add Anthropic credits → photo logging on | Ethan | **done again 9 Nov** (verified 200) |
 | Real screenshots from a phone with real data | Ethan | open since 7 Aug |
@@ -297,6 +298,48 @@ outside this file and need someone with edit rights on them:
    catalogue he can stand behind. Explicitly his call per the handoff; the
    engineering side owes him a one-page choice, not a recommendation.
    *Raised 9 Nov.*
+
+## Elite and the trainer side — decided 7 Dec 2026
+
+Ethan raised a personal-trainer side on 7 Dec 2026 and answered the plan
+("MacroForge — trainer side plan") the same day:
+
+- **Fix the sync-join bug first: yes.** Fixed 7 Dec (`joinMerge` in
+  `src/lib/sync.ts`). A device joining a sync code merged against an empty
+  base, so a fresh phone's blank defaults overwrote the account's targets,
+  water goal and meal times on every device. It now keeps the account's
+  settings and still unions every record.
+- **Elite is a new top tier, built on top of the existing app.** Trainers get
+  their own MacroForge account and are trainers on the platform. In his words,
+  the goal is for an Elite member's trainer to *"log the workouts they do
+  during the workout sessions, log what food they should be buying ... from
+  the grocery store, and log the goals that they should be attempting to
+  achieve."*
+- **The coach changes with the tier.** *"The internal AI of MacroForge should
+  adapt to what the personal trainer is putting in"* for an Elite member with
+  a trainer. Everyone else keeps the coach as it is today. Elite's coach is
+  more advanced and has a chat section where the member can talk to it.
+- **Clients pay for Elite; trainer accounts are free.** Price not set
+  ($49.99 a month proposed in the plan).
+- **Parked, in his words "out of the scope":** listing trainers publicly on
+  the platform.
+
+**The rule above still holds for billing.** No checkout is built while
+`first_log` is at zero. Elite is switched on by hand for testers, starting
+with Ethan and his own trainer; building the features is allowed, charging
+for them is not yet. The trainer test doubles as the most direct activation
+experiment so far.
+
+Build constraints, from the plan:
+
+- Trainer-set targets and goals live in a new record-merged `assignments`
+  store, never written into `settings` (settings merges as one object, so a
+  trainer's change would be lost the day the member edits any setting).
+- Trainers and AI agents reach a member only through a link the member
+  approves, limited to what the member allows and removable from either
+  side. The member's sync code is never shared with them.
+- Every trainer change records who made it and when. Screens that say food
+  data stays on the device must say otherwise for a member with a trainer.
 
 ---
 

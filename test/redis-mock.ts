@@ -15,6 +15,7 @@ export type RedisFn = (...cmd: any[]) => Promise<any>;
 export function createRedisMock() {
   const kv = new Map<string, string>();
   const sets = new Map<string, Set<string>>();
+  const hashes = new Map<string, Map<string, string>>();
   const calls: any[][] = [];
   let beforeEval: null | (() => void | Promise<void>) = null;
 
@@ -32,7 +33,7 @@ export function createRedisMock() {
       }
       case 'DEL': {
         let n = 0;
-        for (const k of a) { if (kv.delete(k)) n++; if (sets.delete(k)) n++; }
+        for (const k of a) { if (kv.delete(k)) n++; if (sets.delete(k)) n++; if (hashes.delete(k)) n++; }
         return n;
       }
       case 'INCR': case 'DECR': {
@@ -54,6 +55,21 @@ export function createRedisMock() {
       }
       case 'SMEMBERS': return [...(sets.get(a[0]) || [])];
       case 'SCARD': return (sets.get(a[0]) || new Set()).size;
+      /* hashes (the push subscriptions in mf:subs) */
+      case 'HSET': {
+        const h = hashes.get(a[0]) || new Map<string, string>(); hashes.set(a[0], h);
+        let n = 0; for (let i = 1; i + 1 < a.length; i += 2) { if (!h.has(String(a[i]))) n++; h.set(String(a[i]), String(a[i + 1])); }
+        return n;
+      }
+      case 'HGET': { const h = hashes.get(a[0]); return h && h.has(String(a[1])) ? h.get(String(a[1])) : null; }
+      case 'HMGET': { const h = hashes.get(a[0]); return a.slice(1).map((f: any) => (h && h.has(String(f)) ? h.get(String(f)) : null)); }
+      case 'HDEL': {
+        const h = hashes.get(a[0]); if (!h) return 0;
+        let n = 0; for (const f of a.slice(1)) if (h.delete(String(f))) n++;
+        if (!h.size) hashes.delete(a[0]);
+        return n;
+      }
+      case 'HGETALL': { const h = hashes.get(a[0]); return h ? [...h.entries()].flat() : []; }
       case 'EVAL': {
         if (a[0] !== CAS_LUA) throw new Error('redis-mock: unknown Lua script');
         if (beforeEval) { const f = beforeEval; beforeEval = null; await f(); }
@@ -70,10 +86,11 @@ export function createRedisMock() {
     redis,
     kv,
     sets,
+    hashes,
     calls,
     /** Run something (e.g. another device's push) just before the next EVAL — a race on demand. */
     raceBeforeNextEval(f: () => void | Promise<void>) { beforeEval = f; },
-    keys: (prefix: string) => [...kv.keys(), ...sets.keys()].filter((k) => k.startsWith(prefix)),
+    keys: (prefix: string) => [...kv.keys(), ...sets.keys(), ...hashes.keys()].filter((k) => k.startsWith(prefix)),
   };
 }
 

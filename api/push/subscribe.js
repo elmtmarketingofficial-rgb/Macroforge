@@ -1,33 +1,61 @@
 /* Web Push subscriptions + each device's meal schedule. No accounts — a
    subscription is keyed by a hash of its endpoint and carries everything
-   the tick needs (times + timezone offset). */
+   the tick needs (times + timezone offset).
+
+   Elite (Dec 2026): a device with sync on and a trainer or assistant linked
+   also sends its sync code, so a trainer's change can reach it as a push. Only
+   the code's storage hash is kept (the same one api/sync.js uses), and the
+   subscription id is added to a per-member set (mf:subs:m:<hash>) so a send
+   reads that member's devices and never scans every subscription. A push
+   without a code takes the device off any member's set. */
 import { createHash } from 'node:crypto';
-import { configured, redis } from '../_store.js';
+import { configured as storeConfigured, redis as storeRedis } from '../_store.js';
+import { CODE_RE, syncKeyOf } from '../_sync-core.js';
 
 const idFor = (endpoint) => createHash('sha256').update(String(endpoint)).digest('hex').slice(0, 24);
+const SUBS = 'mf:subs';
+const memberSet = (h) => `mf:subs:m:${h}`;
+const parse = (raw) => { try { return raw ? JSON.parse(raw) : null; } catch { return null; } };
 
-export default async function handler(req, res) {
-  if (!configured) return res.status(503).json({ error: 'storage not configured' });
-  if (req.method === 'POST') {
-    const { sub, meals, nudge, shopping, tzOffsetMin } = req.body || {};
-    if (!sub || !sub.endpoint || !sub.keys) return res.status(400).json({ error: 'bad subscription' });
-    const cleanMeals = (Array.isArray(meals) ? meals : []).slice(0, 8)
-      .map((m) => ({ id: String(m.id || '').slice(0, 24), label: String(m.label || 'Meal').slice(0, 40), time: String(m.time || '') }))
-      .filter((m) => /^\d{1,2}:\d{2}$/.test(m.time));
-    const cleanShopping = shopping && shopping.enabled && /^\d{1,2}:\d{2}$/.test(String(shopping.time || ''))
-      ? { day: Math.min(6, Math.max(0, Number(shopping.day) || 0)), time: String(shopping.time) }
-      : null;
-    await redis('HSET', 'mf:subs', idFor(sub.endpoint), JSON.stringify({
-      sub, meals: cleanMeals, nudge: !!nudge, shopping: cleanShopping, tz: Number(tzOffsetMin) || 0, at: Date.now(),
-    }));
-    return res.status(200).json({ ok: true, meals: cleanMeals.length });
-  }
-  if (req.method === 'DELETE') {
-    const { endpoint } = req.body || {};
-    if (!endpoint) return res.status(400).json({ error: 'bad endpoint' });
-    await redis('HDEL', 'mf:subs', idFor(endpoint));
-    return res.status(200).json({ ok: true });
-  }
-  res.setHeader('Allow', 'POST, DELETE');
-  return res.status(405).end();
+export function createSubscribeHandler({ redis, configured }) {
+  /* the member this device belonged to before, if any, loses it */
+  const leave = async (id, prev, nextMember) => {
+    if (prev && typeof prev.member === 'string' && prev.member !== nextMember) await redis('SREM', memberSet(prev.member), id);
+  };
+
+  return async function handler(req, res) {
+    if (!configured) return res.status(503).json({ error: 'storage not configured' });
+    if (req.method === 'POST') {
+      const { sub, meals, nudge, shopping, tzOffsetMin, syncCode } = req.body || {};
+      if (!sub || !sub.endpoint || !sub.keys) return res.status(400).json({ error: 'bad subscription' });
+      const cleanMeals = (Array.isArray(meals) ? meals : []).slice(0, 8)
+        .map((m) => ({ id: String(m.id || '').slice(0, 24), label: String(m.label || 'Meal').slice(0, 40), time: String(m.time || '') }))
+        .filter((m) => /^\d{1,2}:\d{2}$/.test(m.time));
+      const cleanShopping = shopping && shopping.enabled && /^\d{1,2}:\d{2}$/.test(String(shopping.time || ''))
+        ? { day: Math.min(6, Math.max(0, Number(shopping.day) || 0)), time: String(shopping.time) }
+        : null;
+      const code = typeof syncCode === 'string' ? syncCode.toUpperCase() : '';
+      const member = CODE_RE.test(code) ? syncKeyOf(code) : null;
+      const id = idFor(sub.endpoint);
+      await leave(id, parse(await redis('HGET', SUBS, id)), member);
+      await redis('HSET', SUBS, id, JSON.stringify({
+        sub, meals: cleanMeals, nudge: !!nudge, shopping: cleanShopping, tz: Number(tzOffsetMin) || 0, at: Date.now(),
+        ...(member ? { member } : {}),
+      }));
+      if (member) await redis('SADD', memberSet(member), id);
+      return res.status(200).json({ ok: true, meals: cleanMeals.length, ...(member ? { member: true } : {}) });
+    }
+    if (req.method === 'DELETE') {
+      const { endpoint } = req.body || {};
+      if (!endpoint) return res.status(400).json({ error: 'bad endpoint' });
+      const id = idFor(endpoint);
+      await leave(id, parse(await redis('HGET', SUBS, id)), null);
+      await redis('HDEL', SUBS, id);
+      return res.status(200).json({ ok: true });
+    }
+    res.setHeader('Allow', 'POST, DELETE');
+    return res.status(405).end();
+  };
 }
+
+export default createSubscribeHandler({ redis: storeRedis, configured: storeConfigured });

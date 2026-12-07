@@ -17,15 +17,31 @@ export const SCOPES = [
   { id: 'see_weight', kind: 'see', label: 'Your weigh-ins', detail: 'the last 30 days and the smoothed trend.' },
   { id: 'see_training', kind: 'see', label: 'Your workouts', detail: 'the last 14 days: exercises, sets, weights and reps.' },
   { id: 'log_workouts', kind: 'change', label: 'Log workouts', detail: 'sessions they train you in, added to your Train tab.' },
-  { id: 'add_shopping', kind: 'change', label: 'Add to your shopping list', detail: 'foods they want you to buy.' },
+  { id: 'add_shopping', kind: 'change', label: 'Add to your shopping list', detail: 'foods they want you to buy. They can see which of their own items are still on your list.' },
   { id: 'set_targets', kind: 'change', label: 'Set targets and goals, and leave notes', detail: 'shown on your Coach tab. You can always change your own targets back.' },
 ];
 export const SCOPE_IDS = SCOPES.map((s) => s.id);
 
-/** Keep only known scope ids, once each, in the canonical order. */
-export function cleanScopes(input) {
+/* What an AI assistant the member connects can be given. The same rules as a
+   trainer's, plus two views a trainer never gets (the plan and the shopping
+   list name foods). Every one is unticked until the member ticks it. */
+export const AGENT_SCOPES = [
+  { id: 'see_food', kind: 'see', label: 'Your daily food totals and targets', detail: 'protein, carbs, fat and calories per day, and how often you hit your targets. Not the foods you log.' },
+  { id: 'see_weight', kind: 'see', label: 'Your weigh-ins', detail: 'the last 30 days and the smoothed trend.' },
+  { id: 'see_training', kind: 'see', label: 'Your workouts', detail: 'exercises, sets, weights and reps.' },
+  { id: 'see_plan', kind: 'see', label: 'Your meal plan', detail: 'the meals planned from a week ago to two weeks ahead, with the foods in them.' },
+  { id: 'see_groceries', kind: 'see', label: 'Your shopping list and pantry', detail: 'every item on them, by name.' },
+  { id: 'log_workouts', kind: 'change', label: 'Log workouts', detail: 'added to your Train tab, marked as logged by the assistant.' },
+  { id: 'add_shopping', kind: 'change', label: 'Add to your shopping list', detail: 'marked with the assistant’s name.' },
+  { id: 'set_targets', kind: 'change', label: 'Set targets and goals, and leave notes', detail: 'shown on your Coach tab. You can always change your own targets back.' },
+];
+export const AGENT_SCOPE_IDS = AGENT_SCOPES.map((s) => s.id);
+
+/** Keep only known scope ids, once each, in the canonical order. Trainers get
+ *  the trainer list; pass AGENT_SCOPE_IDS for an assistant. */
+export function cleanScopes(input, known = SCOPE_IDS) {
   const want = new Set(Array.isArray(input) ? input.map(String) : []);
-  return SCOPE_IDS.filter((id) => want.has(id));
+  return known.filter((id) => want.has(id));
 }
 
 /* Must match the app's grocery categories exactly: a row with any other
@@ -41,8 +57,16 @@ export const LIMITS = {
   exercises: 20,
   setsPerExercise: 20,
   chatPerDay: 40,
-  trainerWritesPerDay: 60, // per client link
+  trainerWritesPerDay: 60, // per client link (an assistant's link counts the same)
   trainerShareOfSync: 0.6, // trainer writes stop once the member's synced copy is 60% full, so the member's own sync is never the one refused
+  readsPerDay: 500, // summaries per link per day, for a trainer or an assistant
+  agentsPerMember: 3,
+  agentKeysPerDay: 10, // assistants a member can connect per day
+  trainerAccountsPerDayPerIp: 5,
+  trainerAccountsPerDay: 100, // across everyone
+  pushEverySeconds: 600, // at most one "your trainer added something" push per member per 10 minutes
+  planEntries: 300, // what an assistant's plan and shopping views carry at most
+  groceryItems: 300,
 };
 /* The lowest daily calories MacroForge's own coach ever suggests (engine.ts
    suggestMacros); a trainer's targets are held to the same floor. */
@@ -69,6 +93,10 @@ export const normTrainerCode = (s) => normGroups(s, 'TR', [4, 4]);
 export const normEliteCode = (s) => normGroups(s, 'EL', [4, 4, 4]);
 /** Private trainer key, 28 characters of base32 = 140 bits. */
 export const normTrainerKey = (s) => normGroups(s, 'TK', [4, 4, 4, 4, 4, 4, 4]);
+/** Key an AI assistant uses, made by the member: 140 bits, stored as a hash only. */
+export const normAgentKey = (s) => normGroups(s, 'AK', [4, 4, 4, 4, 4, 4, 4]);
+/** The label on everything an assistant writes. */
+export const agentLabel = (name) => `${cleanText(name, 40) || 'Assistant'} (AI assistant)`;
 /** Format random bytes as a code with the given prefix and grouping. */
 export function formatCode(bytes, prefix, groups) {
   const chars = Array.from(bytes, (b) => ALPHABET[b % 32]).join('');
@@ -201,19 +229,24 @@ export function resolveTargets({ settings, assignments, eliteActive, linkedTrain
   return { goals, source: 'trainer', trainer: t };
 }
 
-/** Plain sentences saying what each linked trainer can see and change: one
- *  per trainer, so a trainer is never described with another's permissions. */
-export function describeAccess(links) {
-  const list = (Array.isArray(links) ? links : []).filter((l) => l && l.trainer);
+/** Plain sentences saying what each linked trainer, and each AI assistant the
+ *  member connected, can see and change: one per link, so nobody is ever
+ *  described with another's permissions. */
+export function describeAccess(links, agents) {
+  const list = [
+    ...(Array.isArray(links) ? links : []).filter((l) => l && l.trainer).map((l) => ({ who: l.trainer.name || 'Your trainer', scopes: l.scopes })),
+    ...(Array.isArray(agents) ? agents : []).filter((a) => a && a.agent).map((a) => ({ who: agentLabel(a.agent.name), scopes: a.scopes })),
+  ];
   if (!list.length) return '';
   const join = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
-  const clause = (l) => {
-    const who = l.trainer.name || 'Your trainer';
-    const scopes = new Set(l.scopes || []);
+  const clause = ({ who, scopes: raw }) => {
+    const scopes = new Set(raw || []);
     const see = [];
     if (scopes.has('see_food')) see.push('your daily food totals and targets');
     if (scopes.has('see_weight')) see.push('your weigh-ins');
     if (scopes.has('see_training')) see.push('your workouts');
+    if (scopes.has('see_plan')) see.push('your meal plan (with the foods in it)');
+    if (scopes.has('see_groceries')) see.push('your shopping list and pantry');
     const change = [];
     if (scopes.has('log_workouts')) change.push('log workouts');
     if (scopes.has('add_shopping')) change.push('add to your shopping list');
@@ -224,6 +257,53 @@ export function describeAccess(links) {
   };
   const tail = list.length === 1 ? 'Not the foods you log.' : list.length === 2 ? 'Neither sees the foods you log.' : 'None of them sees the foods you log.';
   return `${list.map(clause).join(' ')} ${tail}`;
+}
+
+/** What trainers and assistants added or changed on this device's records
+ *  since the member last looked, grouped by who did it. Worked out from the
+ *  records alone: `since` is a time kept on the device. */
+export function newFromTrainers({ workouts, groceries, assignments, since }) {
+  const after = atOf(since);
+  const byWho = new Map();
+  const bump = (name, what) => {
+    const key = cleanText(name, 60) || 'Your trainer';
+    if (!byWho.has(key)) byWho.set(key, { name: key, workouts: 0, edited: 0, shopping: 0, targets: 0, goals: 0, notes: 0, latest: 0 });
+    const row = byWho.get(key);
+    row[what]++;
+    return row;
+  };
+  for (const w of Array.isArray(workouts) ? workouts : []) {
+    const by = w && w.loggedBy;
+    if (!isObj(by)) continue;
+    const added = atOf(by.at); const edited = atOf(by.editedAt);
+    if (added > after) { const r = bump(by.name, 'workouts'); r.latest = Math.max(r.latest, added); }
+    else if (edited > after) { const r = bump(by.name, 'edited'); r.latest = Math.max(r.latest, edited); }
+  }
+  for (const g of Array.isArray(groceries) ? groceries : []) {
+    const by = g && g.source === 'trainer' ? g.loggedBy : null;
+    if (isObj(by) && atOf(by.at) > after) { const r = bump(by.name, 'shopping'); r.latest = Math.max(r.latest, atOf(by.at)); }
+  }
+  for (const a of Array.isArray(assignments) ? assignments : []) {
+    if (!a || a.removed || !isObj(a.by) || !(atOf(a.at) > after)) continue;
+    const what = a.kind === 'targets' ? 'targets' : a.kind === 'goal' ? 'goals' : a.kind === 'note' ? 'notes' : null;
+    if (what) { const r = bump(a.by.name, what); r.latest = Math.max(r.latest, atOf(a.at)); }
+  }
+  return [...byWho.values()].sort((x, y) => y.latest - x.latest);
+}
+
+/** One line per person for the "New from …" card, never quoting a note or a food. */
+export function newsLine(row) {
+  const n = (k, one, many) => (row[k] ? (row[k] === 1 ? one : `${row[k]} ${many}`) : null);
+  const parts = [
+    n('workouts', 'a workout', 'workouts'),
+    n('edited', 'an updated workout', 'updated workouts'),
+    n('shopping', 'a shopping item', 'shopping items'),
+    row.targets ? 'new targets' : null,
+    n('goals', 'a goal', 'goals'),
+    n('notes', 'a note', 'notes'),
+  ].filter(Boolean);
+  const join = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+  return join(parts);
 }
 
 /* ---- maths shared with engine.ts (pinned by test) ---- */
@@ -271,7 +351,8 @@ export const setsOf = (ex) => (isObj(ex) && Array.isArray(ex.sets) ? ex.sets.fil
 export function summarizeMember(blob, { scopes, trainerId, linkedTrainerIds, eliteActive, today, days = 14 }) {
   const data = blob && typeof blob === 'object' ? blob : {};
   const settings = data.settings || {};
-  const allowed = new Set(cleanScopes(scopes));
+  // the link's scopes were cleaned for its kind when it was made
+  const allowed = new Set(cleanScopes(scopes, AGENT_SCOPE_IDS));
   const out = { unit: settings.unit === 'kg' ? 'kg' : 'lb', today, scopes: [...allowed] };
   const from = addDaysIso(today, -(days - 1));
 
@@ -324,7 +405,9 @@ export function summarizeMember(blob, { scopes, trainerId, linkedTrainerIds, eli
       workouts: ws.map((w) => {
         // the member's own records are not sanitised on the way in: guard every level
         const exs = exercisesOf(w);
+        const byYou = isObj(w.loggedBy) && w.loggedBy.trainerId === trainerId;
         return {
+          ...(byYou ? { id: String(w.id), byYou: true } : {}),
           date: w.date,
           title: cleanText(w.title, 60),
           loggedBy: w.loggedBy && typeof w.loggedBy === 'object' ? { name: cleanText(w.loggedBy.name, 40), at: w.loggedBy.at } : null,
@@ -335,6 +418,64 @@ export function summarizeMember(blob, { scopes, trainerId, linkedTrainerIds, eli
           volume: Math.round(exs.reduce((s, ex) => s + setsOf(ex).reduce((ss, st) => ss + num(st.weight) * num(st.reps), 0), 0)),
         };
       }),
+    };
+  }
+
+  // what he logged himself, so he can correct or remove it: his own records only
+  if (allowed.has('log_workouts')) {
+    const from30 = addDaysIso(today, -29);
+    out.yourWorkouts = (Array.isArray(data.workouts) ? data.workouts : [])
+      .filter((w) => isObj(w) && isObj(w.loggedBy) && w.loggedBy.trainerId === trainerId && typeof w.date === 'string' && w.date >= from30)
+      .sort((a, b) => (a.date < b.date ? 1 : -1))
+      .slice(0, 30)
+      .map((w) => ({
+        id: String(w.id), date: w.date, title: cleanText(w.title, 60), at: w.loggedBy.at, editedAt: w.loggedBy.editedAt || null,
+        exercises: exercisesOf(w).slice(0, LIMITS.exercises).map((ex) => ({
+          name: cleanText(ex.name, 60), rest: num(ex.rest) || 90,
+          sets: setsOf(ex).slice(0, LIMITS.setsPerExercise).map((st) => ({ weight: num(st.weight), reps: num(st.reps) })),
+        })),
+      }));
+  }
+  if (allowed.has('add_shopping')) {
+    out.yourShopping = (Array.isArray(data.groceries) ? data.groceries : [])
+      .filter((g) => isObj(g) && g.source === 'trainer' && isObj(g.loggedBy) && g.loggedBy.trainerId === trainerId && !g.checked)
+      .slice(0, 60)
+      .map((g) => ({ id: String(g.id), name: cleanText(g.name, 80), category: g.category, qty: num(g.qty), at: g.loggedBy.at }));
+  }
+
+  // assistants only: the plan and the shopping list name foods, so a member grants them separately
+  if (allowed.has('see_plan')) {
+    const pFrom = addDaysIso(today, -7); const pTo = addDaysIso(today, 13);
+    const entries = (Array.isArray(data.plan) ? data.plan : [])
+      .filter((e) => isObj(e) && typeof e.date === 'string' && e.date >= pFrom && e.date <= pTo)
+      .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+      .slice(0, LIMITS.planEntries);
+    out.plan = {
+      from: pFrom, to: pTo,
+      meals: (Array.isArray(settings.meals) ? settings.meals : []).filter(isObj).slice(0, 8)
+        .map((m) => ({ id: cleanText(m.id, 24), label: cleanText(m.label, 40), time: cleanText(m.time, 5), kind: cleanText(m.kind, 20) })),
+      entries: entries.map((e) => {
+        const q = num(e.servings);
+        return {
+          date: e.date, meal: cleanText(e.meal, 24) || null, name: cleanText(e.name, 80), servings: r1(q), unit: e.unitLabel === 'g' ? 'g' : 'serving',
+          protein: r1(num(e.protein) * q), carbs: r1(num(e.carbs) * q), fat: r1(num(e.fat) * q),
+          ...(GROCERY_CATEGORIES.includes(e.category) ? { category: e.category } : {}),
+        };
+      }),
+    };
+  }
+  if (allowed.has('see_groceries')) {
+    const item = (g) => {
+      const q = num(g.qty);
+      return {
+        name: cleanText(g.name, 80), category: GROCERY_CATEGORIES.includes(g.category) ? g.category : 'Other', qty: r1(q), unit: g.unitLabel === 'g' ? 'g' : 'serving',
+        checked: !!g.checked, protein: r1(num(g.protein) * q), carbs: r1(num(g.carbs) * q), fat: r1(num(g.fat) * q),
+        ...(g.source === 'trainer' && isObj(g.loggedBy) ? { addedBy: cleanText(g.loggedBy.name, 60) } : {}),
+      };
+    };
+    out.groceries = {
+      shopping: (Array.isArray(data.groceries) ? data.groceries : []).filter(isObj).slice(0, LIMITS.groceryItems).map(item),
+      pantry: (Array.isArray(data.pantry) ? data.pantry : []).filter(isObj).slice(0, LIMITS.groceryItems).map(item),
     };
   }
 

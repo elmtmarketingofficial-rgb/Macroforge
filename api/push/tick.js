@@ -4,6 +4,7 @@
    Redis SET NX guards each meal per device per day. */
 import webpush from 'web-push';
 import { configured, redis } from '../_store.js';
+import { VAPID_SUBJECT_DEFAULT } from '../_push.js';
 
 const WINDOW_MIN = 12; // matches the ~10-min scheduler cadence with a little slack
 
@@ -20,7 +21,7 @@ export default async function handler(req, res) {
   if (!configured) return res.status(200).json({ sent: 0, note: 'storage not configured' });
   if (!process.env.VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) return res.status(200).json({ sent: 0, note: 'vapid not configured' });
   webpush.setVapidDetails(
-    process.env.VAPID_SUBJECT || 'mailto:elmtmarketingofficial@gmail.com',
+    process.env.VAPID_SUBJECT || VAPID_SUBJECT_DEFAULT,
     process.env.VAPID_PUBLIC_KEY,
     process.env.VAPID_PRIVATE_KEY,
   );

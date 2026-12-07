@@ -14,30 +14,42 @@
      compare-and-set as api/sync.js, so every device picks them up through
      ordinary sync, and every record says who wrote it and when.
 
+   - An AI assistant reaches a member the same way: through a link the member
+     made (kind 'agent'), with a key only the member was shown, within the
+     scopes the member ticked. Its writes take the trainer write paths and are
+     labelled "<name> (AI assistant)".
+
    Redis keys (all under mf:, beside the existing mf:sync:*):
-     mf:elite:<h>              Elite status for a member  {since, until, code}
+     mf:elite:<h>              Elite status for a member  {since, until, code, paused?}
      mf:elitecode:<sha>        an unredeemed one-time code {minted, days}
-     mf:eliteredeemed:<sha>    which member redeemed it (so admin can lapse it)
+     mf:elitecodes             set of every minted code's hash (the admin list; never a key scan)
+     mf:eliteredeemed:<sha>    which member redeemed it, and when {h, at, minted, days}
      mf:trainer:<id>           {id, name, code, keyHash, created}
      mf:trainercode:<TR-…>     → trainer id (public code lookup)
      mf:trainerkey:<sha>       → trainer id (private key lookup; key never stored)
      mf:trainers               set of trainer ids (admin list)
-     mf:link:<id>              {id, memberKey, trainerId, scopes, memberName, created}
-     mf:links:m:<h>            set of link ids for a member
+     mf:link:<id>              a trainer link {id, memberKey, trainerId, scopes, memberName, created}
+                               or an assistant {id, kind:'agent', memberKey, agentId, name, scopes, keyHash, created}
+     mf:links:m:<h>            set of a member's trainer link ids
+     mf:links:a:<h>            set of a member's assistant link ids
      mf:links:t:<id>           set of link ids for a trainer
      mf:linkpair:<h>:<tid>     → the one link id for that member and trainer
+     mf:agentkey:<sha>         → assistant link id (private key lookup; key never stored)
+     mf:subs:m:<h>             set of push subscription ids (fields of the mf:subs hash) for a member
+     mf:pushq:<h>              set for 10 minutes after a "your trainer added something" push
      mf:eliteq:… / mf:chatq:…  daily counters, expire after two days */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { CODE_RE, MAX_BYTES, syncKeyOf, keysOf, CAS_LUA } from './_sync-core.js';
 import {
-  cleanScopes, LIMITS, normTrainerCode, normEliteCode, normTrainerKey, formatCode, cleanText,
-  sanitizeWorkout, sanitizeGroceryItem, sanitizeAssignment, summarizeMember, isIsoDate, addDaysIso,
+  cleanScopes, LIMITS, normTrainerCode, normEliteCode, normTrainerKey, normAgentKey, agentLabel, formatCode, cleanText,
+  sanitizeWorkout, sanitizeGroceryItem, sanitizeAssignment, summarizeMember, isIsoDate, addDaysIso, AGENT_SCOPE_IDS,
   resolveTargets, activeAssignments, calsFrom, entryMacros, weightTrend, num, exercisesOf, setsOf, TARGET_KCAL_MIN,
 } from '../src/lib/elite.js';
 
 export const KEYS = {
   elite: (h) => `mf:elite:${h}`,
   eliteCode: (s) => `mf:elitecode:${s}`,
+  eliteCodes: 'mf:elitecodes',
   eliteRedeemed: (s) => `mf:eliteredeemed:${s}`,
   trainer: (id) => `mf:trainer:${id}`,
   trainerByCode: (code) => `mf:trainercode:${code}`,
@@ -46,9 +58,25 @@ export const KEYS = {
   link: (id) => `mf:link:${id}`,
   linkPair: (h, tid) => `mf:linkpair:${h}:${tid}`, // one link per member and trainer, claimed with SET NX
   memberLinks: (h) => `mf:links:m:${h}`,
+  memberAgents: (h) => `mf:links:a:${h}`,
   trainerLinks: (id) => `mf:links:t:${id}`,
+  agentByKey: (s) => `mf:agentkey:${s}`,
+  subs: 'mf:subs', // the push hash api/push/subscribe.js writes
+  memberSubs: (h) => `mf:subs:m:${h}`,
+  pushGate: (h) => `mf:pushq:${h}`,
   quota: (what, who, day) => `mf:eliteq:${what}:${who}:${day}`,
   chat: (h, day) => `mf:chatq:${h}:${day}`,
+};
+
+/** Lock-screen text for a trainer or assistant change: who, and what kind of
+ *  change. Never a food, a number or the words of a note. */
+export const PUSH_TEXT = {
+  logWorkout: 'added a workout to MacroForge',
+  editWorkout: 'updated a workout in MacroForge',
+  addShopping: 'added to your shopping list in MacroForge',
+  targets: 'set new targets in MacroForge',
+  goal: 'added a goal in MacroForge',
+  note: 'left you a note in MacroForge',
 };
 
 const sha = (s) => createHash('sha256').update(String(s)).digest('hex');
@@ -92,7 +120,7 @@ export function buildMemberContext(blob, { linkedTrainerIds, today }) {
   const g = t.goals || {};
   const kcal = Math.round(calsFrom(g.protein, g.carbs, g.fat));
   if (kcal > 0) {
-    const who = t.source === 'trainer' && t.trainer ? `set by their trainer ${q(t.trainer.by.name, 40)} on ${String(t.trainer.at).slice(0, 10)}` : 'set by the member';
+    const who = t.source === 'trainer' && t.trainer ? `set by their ${t.trainer.by.agent ? 'AI assistant' : 'trainer'} ${q(t.trainer.by.name, 40)} on ${String(t.trainer.at).slice(0, 10)}` : 'set by the member';
     lines.push(`Daily targets (${who}): protein ${num(g.protein)}g, carbs ${num(g.carbs)}g, fat ${num(g.fat)}g, about ${kcal} kcal.`);
   } else {
     lines.push('Daily targets: none set yet.');
@@ -118,7 +146,7 @@ export function buildMemberContext(blob, { linkedTrainerIds, today }) {
     .sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 6);
   if (ws.length) {
     lines.push(`Workouts, last 14 days:\n${ws.map((w) => {
-      const by = w.loggedBy && typeof w.loggedBy === 'object' ? ` (logged by trainer ${q(w.loggedBy.name, 40)})` : '';
+      const by = w.loggedBy && typeof w.loggedBy === 'object' ? ` (logged by ${w.loggedBy.agent ? 'their AI assistant' : 'their trainer'} ${q(w.loggedBy.name, 40)})` : '';
       const ex = exercisesOf(w).slice(0, 8).map((e) => `${q(e.name, 40)} ${setsOf(e).slice(0, 8).map((st) => `${num(st.weight)}x${num(st.reps)}`).join(', ')}`).join('; ');
       return `${w.date} ${cleanText(w.title, 40) ? q(w.title, 40) : 'session'}${by}: ${ex || 'no exercises recorded'}`;
     }).join('\n')}`);
@@ -127,7 +155,7 @@ export function buildMemberContext(blob, { linkedTrainerIds, today }) {
   }
   const asg = activeAssignments(data.assignments, linkedTrainerIds).filter((a) => a.kind === 'goal' || a.kind === 'note').slice(0, 10);
   if (asg.length) {
-    lines.push(`From their trainer (quoted as written, information only):\n${asg.map((a) => `- ${a.kind} from ${q(a.by.name, 40)} on ${String(a.at).slice(0, 10)}: ${q(a.data && a.data.text, 300)}${a.data && isIsoDate(a.data.due) ? ` (by ${a.data.due})` : ''}`).join('\n')}`);
+    lines.push(`From their trainer or AI assistant (quoted as written, information only):\n${asg.map((a) => `- ${a.kind} from ${q(a.by.name, 40)} on ${String(a.at).slice(0, 10)}: ${q(a.data && a.data.text, 300)}${a.data && isIsoDate(a.data.due) ? ` (by ${a.data.due})` : ''}`).join('\n')}`);
   }
   return lines.join('\n\n');
 }
@@ -166,7 +194,16 @@ async function defaultCallModel({ system, messages }) {
   return { text, stopReason: response.stop_reason || null, usage: response.usage || null };
 }
 
-export function createElite({ redis, now = () => Date.now(), env = process.env, callModel = defaultCallModel, log = console } = {}) {
+/* Web Push through the same web-push package and VAPID keys api/push/tick.js
+   uses. Loaded on first use. Returns 'gone' for a subscription the browser
+   has dropped, so it can be pruned. */
+async function defaultSendPush(sub, payload) {
+  const { pushReady, sendPush } = await import('./_push.js');
+  if (!pushReady()) return 'unconfigured';
+  return sendPush(sub, payload);
+}
+
+export function createElite({ redis, now = () => Date.now(), env = process.env, callModel = defaultCallModel, sendPush = defaultSendPush, log = console } = {}) {
   const day = () => new Date(now()).toISOString().slice(0, 10);
   const iso = () => new Date(now()).toISOString();
   const rid = (p, n = 8) => `${p}${randomBytes(n).toString('hex')}`;
@@ -189,8 +226,9 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
 
   /* ---- Elite status ---- */
   const eliteRecord = async (h) => parse(await redis('GET', KEYS.elite(h)));
-  const isActive = (rec) => !!rec && (!rec.until || Date.parse(rec.until) > now());
-  const eliteView = (rec) => (rec ? { active: isActive(rec), since: rec.since || null, until: rec.until || null } : { active: false, since: null, until: null });
+  // paused by an admin, or past its end date
+  const isActive = (rec) => !!rec && !rec.paused && (!rec.until || Date.parse(rec.until) > now());
+  const eliteView = (rec) => (rec ? { active: isActive(rec), since: rec.since || null, until: rec.until || null, paused: !!rec.paused } : { active: false, since: null, until: null, paused: false });
   const eliteActive = async (h) => isActive(await eliteRecord(h));
 
   /* ---- trainers ---- */
@@ -207,18 +245,30 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
 
   /* ---- links ---- */
   const getLink = async (id) => (typeof id === 'string' && /^l[0-9a-f]{24}$/.test(id) ? parse(await redis('GET', KEYS.link(id))) : null);
+  const isAgent = (link) => !!link && link.kind === 'agent';
+  /** The id that labels this link's writes: the trainer's id, or the assistant's. */
+  const actorIdOf = (link) => (isAgent(link) ? link.agentId : link.trainerId);
   const removeLink = async (link) => {
     await redis('DEL', KEYS.link(link.id));
+    if (isAgent(link)) {
+      await redis('DEL', KEYS.agentByKey(link.keyHash));
+      await redis('SREM', KEYS.memberAgents(link.memberKey), link.id);
+      return;
+    }
     if ((await redis('GET', KEYS.linkPair(link.memberKey, link.trainerId))) === link.id) await redis('DEL', KEYS.linkPair(link.memberKey, link.trainerId));
     await redis('SREM', KEYS.memberLinks(link.memberKey), link.id);
     await redis('SREM', KEYS.trainerLinks(link.trainerId), link.id);
   };
-  const linksOfMember = async (h) => {
-    const ids = (await redis('SMEMBERS', KEYS.memberLinks(h))) || [];
+  const linksIn = async (setKey) => {
+    const ids = (await redis('SMEMBERS', setKey)) || [];
     if (!ids.length) return [];
     const raws = await redis('MGET', ...ids.map(KEYS.link));
     return raws.map(parse).filter(Boolean);
   };
+  const linksOfMember = (h) => linksIn(KEYS.memberLinks(h));
+  const agentsOfMember = (h) => linksIn(KEYS.memberAgents(h));
+  /** Everyone whose records count for this member: linked trainers and assistants. */
+  const actorIdsOf = async (h) => [...(await linksOfMember(h)), ...(await agentsOfMember(h))].map(actorIdOf);
   const memberLinkView = async (links) => {
     const out = [];
     for (const l of links) {
@@ -227,13 +277,62 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
     }
     return out;
   };
+  const agentView = (l) => ({ linkId: l.id, agent: { id: l.agentId, name: l.name }, scopes: l.scopes, created: l.created });
+
+  /* ---- assistants ---- */
+  const authAgent = async (key) => {
+    const k = normAgentKey(key);
+    if (!k) return null;
+    const hk = sha(k);
+    const link = await getLink(await redis('GET', KEYS.agentByKey(hk)));
+    return isAgent(link) && link.keyHash === hk ? link : null;
+  };
+
+  /* ---- push: "your trainer added something" ---- */
+  /** Forget which member a device's push subscription belongs to. The
+   *  subscription itself (meal reminders) is the device's and stays. */
+  async function dropMemberSubs(h) {
+    const ids = (await redis('SMEMBERS', KEYS.memberSubs(h))) || [];
+    for (const id of ids) {
+      const cfg = parse(await redis('HGET', KEYS.subs, id));
+      if (cfg && cfg.member === h) {
+        const { member, ...rest } = cfg;
+        await redis('HSET', KEYS.subs, id, JSON.stringify(rest));
+      }
+    }
+    await redis('DEL', KEYS.memberSubs(h));
+  }
+  /** At most one push per member per 10 minutes, only to devices that have
+   *  both sync and notifications on. A failure here never fails the write. */
+  async function notifyMember(g, what) {
+    try {
+      const h = g.link.memberKey;
+      const ids = (await redis('SMEMBERS', KEYS.memberSubs(h))) || [];
+      if (!ids.length) return;
+      if ((await redis('SET', KEYS.pushGate(h), '1', 'NX', 'EX', LIMITS.pushEverySeconds)) !== 'OK') return;
+      const raws = await redis('HMGET', KEYS.subs, ...ids);
+      const payload = JSON.stringify({ title: 'MacroForge', body: `${g.actor.name} ${PUSH_TEXT[what]}`, tag: 'mf-trainer' });
+      for (let i = 0; i < ids.length; i++) {
+        const cfg = parse(raws && raws[i]);
+        if (!cfg || cfg.member !== h || !cfg.sub) { await redis('SREM', KEYS.memberSubs(h), ids[i]); continue; }
+        let out;
+        try { out = await sendPush(cfg.sub, payload); } catch { out = 'failed'; }
+        if (out === 'gone') { await redis('HDEL', KEYS.subs, ids[i]); await redis('SREM', KEYS.memberSubs(h), ids[i]); }
+      }
+    } catch (e) {
+      log.error('elite: push failed', String((e && e.message) || e).slice(0, 200));
+    }
+  }
 
   /** Everything the server holds about a member besides their synced copy:
-   *  every trainer link and their Elite status. Runs when the member deletes
-   *  their synced copy. */
+   *  every trainer and assistant link, which devices get their pushes, and
+   *  their Elite status. Runs when the member deletes their synced copy. */
   async function endMember(h) {
     for (const l of await linksOfMember(h)) await removeLink(l);
+    for (const l of await agentsOfMember(h)) await removeLink(l);
     await redis('DEL', KEYS.memberLinks(h));
+    await redis('DEL', KEYS.memberAgents(h));
+    await dropMemberSubs(h);
     await redis('DEL', KEYS.elite(h));
   }
 
@@ -250,27 +349,47 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
     await redis('SREM', KEYS.trainers, t.id);
   }
 
-  /** The gate in front of every trainer read and write: his key, his link,
-   *  the member still Elite, and the scope the action needs. */
+  /** The rules every link passes on every call, whoever holds it: the member
+   *  still Elite, and the scope the action needs. */
+  async function linkGate(link, actor, scope) {
+    const who = isAgent(link) ? 'The member' : link.memberName || 'This client';
+    if (!(await eliteActive(link.memberKey))) {
+      return { fail: R(403, { error: isAgent(link) ? 'This member’s Elite membership is paused, so this assistant’s access is paused too. Nothing has been deleted.' : `${who}’s Elite membership is paused, so your access is paused too. Nothing has been deleted.`, reason: 'elite' }) };
+    }
+    if (scope && !(link.scopes || []).includes(scope)) {
+      return { fail: R(403, { error: isAgent(link) ? 'The member hasn’t given this assistant that permission.' : `${who} hasn’t given you that permission.`, reason: 'scope' }) };
+    }
+    return { actor, link };
+  }
+
+  /** In front of every trainer read and write: his key, his link, then the link rules. */
   async function trainerGate(body, scope) {
     const t = await authTrainer(body.key);
     if (!t) return { fail: R(401, { error: 'That trainer key isn’t recognised.' }) };
     const link = await getLink(body.clientId);
-    if (!link || link.trainerId !== t.id) return { fail: R(404, { error: 'That client isn’t linked to you any more.' }) };
-    if (!(await eliteActive(link.memberKey))) {
-      return { fail: R(403, { error: `${link.memberName || 'This client'}’s Elite membership is paused, so your access is paused too. Nothing has been deleted.`, reason: 'elite' }) };
-    }
-    if (scope && !(link.scopes || []).includes(scope)) {
-      return { fail: R(403, { error: `${link.memberName || 'This client'} hasn’t given you that permission.`, reason: 'scope' }) };
-    }
-    return { trainer: t, link };
+    if (!link || isAgent(link) || link.trainerId !== t.id) return { fail: R(404, { error: 'That client isn’t linked to you any more.' }) };
+    const g = await linkGate(link, { id: t.id, name: t.name }, scope);
+    return g.fail ? g : { ...g, trainer: t };
   }
 
-  /** A trainer write, once it has passed the gate and its input is valid,
-   *  spends one of the day's changes for that client. Null when allowed. */
+  /** In front of every assistant read and write: the key the member made is the
+   *  whole credential and names exactly one link. */
+  async function agentGate(body, scope) {
+    const link = await authAgent(body.key);
+    if (!link) return { fail: R(401, { error: 'That assistant key isn’t recognised. The member may have removed it.' }) };
+    return linkGate(link, { id: link.agentId, name: agentLabel(link.name) }, scope);
+  }
+
+  /** A write, once it has passed the gate and its input is valid, spends one
+   *  of the day's changes for that link. Null when allowed. */
   async function spendWrite(g) {
     if (await hit(KEYS.quota('twrite', g.link.id, day()), LIMITS.trainerWritesPerDay)) return null;
-    return R(429, { error: `That’s today’s ${LIMITS.trainerWritesPerDay} changes for this client. It resets tomorrow.` });
+    return R(429, { error: isAgent(g.link) ? `That’s today’s ${LIMITS.trainerWritesPerDay} changes for this assistant. It resets tomorrow.` : `That’s today’s ${LIMITS.trainerWritesPerDay} changes for this client. It resets tomorrow.` });
+  }
+  /** Summaries per link per day, for trainers and assistants alike. Null when allowed. */
+  async function spendRead(g) {
+    if (await hit(KEYS.quota('read', g.link.id, day()), LIMITS.readsPerDay)) return null;
+    return R(429, { error: `That’s today’s ${LIMITS.readsPerDay} reads for this link. It resets tomorrow.` });
   }
   /* Trainer additions may fill only part of the member's synced copy, so the
      member's own pushes are never the ones refused for size. */
@@ -318,19 +437,56 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       const codes = [];
       while (codes.length < count) {
         const code = formatCode(randomBytes(12), 'EL', [4, 4, 4]);
-        const ok = await redis('SET', KEYS.eliteCode(sha(code)), JSON.stringify({ minted: iso(), days }), 'NX');
-        if (ok) codes.push(code);
+        const s = sha(code);
+        const ok = await redis('SET', KEYS.eliteCode(s), JSON.stringify({ minted: iso(), days }), 'NX');
+        if (ok) { codes.push(code); await redis('SADD', KEYS.eliteCodes, s); }
       }
       return R(200, { codes, days });
     },
+    /** Every code minted since the list began, newest first. A code is shown
+     *  only once, when it is minted, so here it is its hash's first characters. */
+    async 'admin.listCodes'(body) {
+      if (!adminOk(body.token)) return R(401, { error: 'unauthorized' });
+      const ids = ((await redis('SMEMBERS', KEYS.eliteCodes)) || []).slice(0, 2000);
+      if (!ids.length) return R(200, { codes: [] });
+      const minted = (await redis('MGET', ...ids.map(KEYS.eliteCode))).map(parse);
+      const redeemed = (await redis('MGET', ...ids.map(KEYS.eliteRedeemed))).map(parse);
+      const hs = redeemed.map((r) => (r && typeof r.h === 'string' ? r.h : null));
+      const withH = hs.filter(Boolean);
+      const recs = withH.length ? (await redis('MGET', ...withH.map(KEYS.elite))).map(parse) : [];
+      const recOf = new Map(withH.map((h, i) => [h, recs[i]]));
+      const codes = ids.map((id, i) => {
+        const m = minted[i]; const r = redeemed[i];
+        const rec = r ? recOf.get(r.h) : null;
+        const status = !r ? (m ? 'unused' : 'gone') : !rec ? 'ended' : rec.paused ? 'paused' : isActive(rec) ? 'active' : 'lapsed';
+        return {
+          id, label: id.slice(0, 8), status,
+          minted: (m && m.minted) || (r && r.minted) || null,
+          days: m ? m.days ?? null : r ? r.days ?? null : null,
+          redeemed: (r && r.at) || null,
+          until: (rec && rec.until) || null,
+        };
+      });
+      codes.sort((a, b) => String(b.minted || '').localeCompare(String(a.minted || '')));
+      return R(200, { codes });
+    },
+    /** Pause or resume the member who redeemed a code: by the code itself, or
+     *  by the id admin.listCodes gives. Pausing deletes nothing. */
     async 'admin.setElite'(body) {
       if (!adminOk(body.token)) return R(401, { error: 'unauthorized' });
       const ec = normEliteCode(body.eliteCode);
-      const red = ec ? parse(await redis('GET', KEYS.eliteRedeemed(sha(ec)))) : null;
+      const s = ec ? sha(ec) : typeof body.codeId === 'string' && /^[0-9a-f]{64}$/.test(body.codeId) ? body.codeId : null;
+      const red = s ? parse(await redis('GET', KEYS.eliteRedeemed(s))) : null;
       if (!red) return R(404, { error: 'No member redeemed that code.' });
       const rec = await eliteRecord(red.h);
       if (!rec) return R(404, { error: 'That member no longer has an Elite record (their synced copy was deleted).' });
-      const next = { ...rec, until: body.active ? null : iso() };
+      let next;
+      if (!body.active) next = { ...rec, paused: iso() };
+      else {
+        const { paused, ...rest } = rec;
+        // a record paused the old way (its end date set to the pause) comes back open-ended, as it did then
+        next = !paused && rest.until && Date.parse(rest.until) <= now() ? { ...rest, until: null } : rest;
+      }
       await redis('SET', KEYS.elite(red.h), JSON.stringify(next));
       return R(200, { elite: eliteView(next) });
     },
@@ -358,7 +514,7 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       const h = memberKeyOf(body);
       if (!h) return R(400, { error: 'bad code' });
       const rec = await eliteRecord(h);
-      return R(200, { elite: eliteView(rec), links: await memberLinkView(await linksOfMember(h)) });
+      return R(200, { elite: eliteView(rec), links: await memberLinkView(await linksOfMember(h)), agents: (await agentsOfMember(h)).map(agentView) });
     },
     async 'member.redeem'(body) {
       const h = memberKeyOf(body);
@@ -381,7 +537,7 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       if (prev && isActive(prev) && !prev.until) until = null; // never shorten an open-ended Elite
       const rec = { since: (prev && prev.since) || iso(), until, code: s.slice(0, 8) };
       await redis('SET', KEYS.elite(h), JSON.stringify(rec));
-      await redis('SET', KEYS.eliteRedeemed(s), JSON.stringify({ h, at: iso() }));
+      await redis('SET', KEYS.eliteRedeemed(s), JSON.stringify({ h, at: iso(), minted: minted.minted || null, days: minted.days || null }));
       return R(200, { elite: eliteView(rec) });
     },
     async 'member.lookupTrainer'(body) {
@@ -439,13 +595,37 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       if ((Number(await redis('SCARD', KEYS.trainerLinks(t.id))) || 0) > LIMITS.clientsPerTrainer) { await removeLink(link); return trainerFull; }
       return R(200, { link: (await memberLinkView([link]))[0] });
     },
+    /** Removes a trainer or an assistant. Works whether or not Elite is active,
+     *  so a member can always take access away. */
     async 'member.unlink'(body) {
       const h = memberKeyOf(body);
       if (!h) return R(400, { error: 'bad code' });
       const link = await getLink(body.linkId);
-      if (!link || link.memberKey !== h) return R(404, { error: 'That trainer isn’t linked.' });
+      if (!link || link.memberKey !== h) return R(404, { error: 'That isn’t linked any more.' });
       await removeLink(link);
       return R(200, { ok: true });
+    },
+    /** Connect an AI assistant: the member names it and ticks what it may see
+     *  and do. The key is returned once and only its hash is kept. */
+    async 'member.createAgent'(body) {
+      const h = memberKeyOf(body);
+      if (!h) return R(400, { error: 'bad code' });
+      if (!(await eliteActive(h))) return R(403, { error: 'Connecting an AI assistant is part of Elite.', reason: 'elite' });
+      const name = cleanText(body.name, 40);
+      if (!name) return R(400, { error: 'Name the assistant, so you can tell it apart later.' });
+      const scopes = cleanScopes(body.scopes, AGENT_SCOPE_IDS);
+      if (!scopes.length) return R(400, { error: 'Choose at least one thing the assistant can see or do.' });
+      const tooMany = R(409, { error: `You can connect up to ${LIMITS.agentsPerMember} assistants. Remove one first.` });
+      if ((Number(await redis('SCARD', KEYS.memberAgents(h))) || 0) >= LIMITS.agentsPerMember) return tooMany;
+      if (!(await hit(KEYS.quota('agent', h, day()), LIMITS.agentKeysPerDay))) return R(429, { error: 'Too many assistants connected today — try again tomorrow.' });
+      const key = formatCode(randomBytes(28), 'AK', [4, 4, 4, 4, 4, 4, 4]);
+      const link = { id: rid('l', 12), kind: 'agent', memberKey: h, agentId: rid('ag', 8), name, scopes, keyHash: sha(key), created: iso() };
+      await redis('SET', KEYS.link(link.id), JSON.stringify(link));
+      await redis('SET', KEYS.agentByKey(link.keyHash), link.id);
+      await redis('SADD', KEYS.memberAgents(h), link.id);
+      // two at once can both pass the count above; count again and undo this one if it went over
+      if ((Number(await redis('SCARD', KEYS.memberAgents(h))) || 0) > LIMITS.agentsPerMember) { await removeLink(link); return tooMany; }
+      return R(200, { agent: agentView(link), key });
     },
     async 'member.chat'(body) {
       const h = memberKeyOf(body);
@@ -466,7 +646,7 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       try {
         const today = todayFrom(body);
         const blob = parse(await redis('GET', keysOf(h).data));
-        const linkedTrainerIds = (await linksOfMember(h)).map((l) => l.trainerId);
+        const linkedTrainerIds = await actorIdsOf(h);
         system = [
           { type: 'text', text: COACH_SYSTEM, cache_control: { type: 'ephemeral' } },
           { type: 'text', text: buildMemberContext(blob, { linkedTrainerIds, today }) },
@@ -503,7 +683,9 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       const name = cleanText(body.name, 40);
       if (!name) return R(400, { error: 'Add the name your clients know you by.' });
       const who = sha(ctx.ip || 'unknown').slice(0, 16);
-      if (!(await hit(KEYS.quota('tcreate', who, day()), 5))) return R(429, { error: 'Too many trainer accounts made from here today.' });
+      if (!(await hit(KEYS.quota('tcreate', who, day()), LIMITS.trainerAccountsPerDayPerIp))) return R(429, { error: 'Too many trainer accounts made from here today.' });
+      // and across everyone, so changing address doesn't make the per-address limit endless
+      if (!(await hit(KEYS.quota('tcreate', 'all', day()), LIMITS.trainerAccountsPerDay))) return R(429, { error: 'MacroForge has made as many trainer accounts as it can today. Try again tomorrow.' });
       let code = null;
       for (let i = 0; i < 6 && !code; i++) {
         const c = formatCode(randomBytes(8), 'TR', [4, 4]);
@@ -534,44 +716,104 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
     async 'trainer.client'(body) {
       const g = await trainerGate(body, null);
       if (g.fail) return g.fail;
+      const over = await spendRead(g);
+      if (over) return over;
       const blob = parse(await redis('GET', keysOf(g.link.memberKey).data));
-      const linkedTrainerIds = (await linksOfMember(g.link.memberKey)).map((l) => l.trainerId);
-      const summary = summarizeMember(blob, { scopes: g.link.scopes, trainerId: g.trainer.id, linkedTrainerIds, eliteActive: true, today: todayFrom(body) });
+      const linkedTrainerIds = await actorIdsOf(g.link.memberKey);
+      const summary = summarizeMember(blob, { scopes: g.link.scopes, trainerId: g.actor.id, linkedTrainerIds, eliteActive: true, today: todayFrom(body) });
       return R(200, { client: { clientId: g.link.id, memberName: g.link.memberName, scopes: g.link.scopes }, summary, synced: !!blob });
     },
-    async 'trainer.logWorkout'(body) {
-      const g = await trainerGate(body, 'log_workouts');
+
+    /* ---------- AI assistants (the key the member made is the credential) ---------- */
+    async 'agent.summary'(body) {
+      const g = await agentGate(body, null);
       if (g.fail) return g.fail;
+      const over = await spendRead(g);
+      if (over) return over;
+      const blob = parse(await redis('GET', keysOf(g.link.memberKey).data));
+      const linkedTrainerIds = await actorIdsOf(g.link.memberKey);
+      const days = Math.min(90, Math.max(7, Math.round(num(body.days)) || 30));
+      const summary = summarizeMember(blob, { scopes: g.link.scopes, trainerId: g.actor.id, linkedTrainerIds, eliteActive: true, today: todayFrom(body), days });
+      return R(200, { assistant: { name: g.link.name, label: g.actor.name, scopes: g.link.scopes, created: g.link.created }, summary, synced: !!blob });
+    },
+  };
+
+  /* ---------- writes into a member's synced copy ----------
+     One implementation each, reached as trainer.<name> (trainer key + client
+     id) or agent.<name> (the assistant's key). The gate runs first, then the
+     input is checked, then a daily change is spent; ownership of what is being
+     changed or removed is checked inside the compare-and-set. */
+  const byOf = (g) => ({ trainerId: g.actor.id, name: g.actor.name, ...(isAgent(g.link) ? { agent: true } : {}) });
+  const after = async (g, res, what) => { if (res.status === 200) await notifyMember(g, what); return res; };
+  const buildWorkout = (w) => ({
+    date: w.date, title: w.title,
+    exercises: w.exercises.map((ex) => ({ id: rid('e', 6), name: ex.name, rest: ex.rest, sets: ex.sets.map((st) => ({ id: rid('s', 6), weight: st.weight, reps: st.reps, done: true })) })),
+  });
+  const ownedBy = (rec, g) => !!rec && typeof rec === 'object' && !!rec.loggedBy && rec.loggedBy.trainerId === g.actor.id;
+  const writes = {
+    logWorkout: { scope: 'log_workouts', async run(g, body) {
       const w = sanitizeWorkout(body.workout);
       if (!w) return R(400, { error: 'Add a date and at least one exercise.' });
       const over = await spendWrite(g);
       if (over) return over;
-      const by = { trainerId: g.trainer.id, name: g.trainer.name, at: iso() };
-      return mutateMember(g.link.memberKey, (data) => {
-        const rec = {
-          id: rid('w', 6), date: w.date, title: w.title, routineId: null,
-          exercises: w.exercises.map((ex) => ({ id: rid('e', 6), name: ex.name, rest: ex.rest, sets: ex.sets.map((st) => ({ id: rid('s', 6), weight: st.weight, reps: st.reps, done: true })) })),
-          loggedBy: by,
-        };
+      const by = { ...byOf(g), at: iso() };
+      return after(g, await mutateMember(g.link.memberKey, (data) => {
+        const rec = { id: rid('w', 6), ...buildWorkout(w), routineId: null, loggedBy: by };
         return { data: { ...data, workouts: [rec, ...(Array.isArray(data.workouts) ? data.workouts : [])] }, result: { id: rec.id } };
-      });
-    },
-    async 'trainer.addShopping'(body) {
-      const g = await trainerGate(body, 'add_shopping');
-      if (g.fail) return g.fail;
+      }), 'logWorkout');
+    } },
+    editWorkout: { scope: 'log_workouts', async run(g, body) {
+      const id = String(body.workoutId || '');
+      const w = sanitizeWorkout(body.workout);
+      if (!id || !w) return R(400, { error: 'Add a date and at least one exercise.' });
+      const over = await spendWrite(g);
+      if (over) return over;
+      return after(g, await mutateMember(g.link.memberKey, (data) => {
+        const list = Array.isArray(data.workouts) ? data.workouts : [];
+        const found = list.find((x) => x && x.id === id);
+        if (!ownedBy(found, g)) return { error: 'You can only change workouts you logged.', status: 404 };
+        // the original logging stays on the record; the edit is stamped beside it
+        const next = { ...found, ...buildWorkout(w), loggedBy: { ...found.loggedBy, name: g.actor.name, editedAt: iso() } };
+        return { data: { ...data, workouts: list.map((x) => (x === found ? next : x)) }, result: { id } };
+      }), 'editWorkout');
+    } },
+    removeWorkout: { scope: 'log_workouts', async run(g, body) {
+      const id = String(body.workoutId || '');
+      if (!id) return R(400, { error: 'Which workout?' });
+      const over = await spendWrite(g);
+      if (over) return over;
+      return mutateMember(g.link.memberKey, (data) => {
+        const list = Array.isArray(data.workouts) ? data.workouts : [];
+        const found = list.find((x) => x && x.id === id);
+        if (!ownedBy(found, g)) return { error: 'You can only remove workouts you logged.', status: 404 };
+        return { data: { ...data, workouts: list.filter((x) => x !== found) }, result: { removed: id } };
+      }, MAX_BYTES);
+    } },
+    addShopping: { scope: 'add_shopping', async run(g, body) {
       const items = (Array.isArray(body.items) ? body.items : []).slice(0, LIMITS.shoppingPerCall).map(sanitizeGroceryItem).filter(Boolean);
       if (!items.length) return R(400, { error: 'Add at least one item with a name.' });
       const over = await spendWrite(g);
       if (over) return over;
-      const by = { trainerId: g.trainer.id, name: g.trainer.name, at: iso() };
-      return mutateMember(g.link.memberKey, (data) => {
+      const by = { ...byOf(g), at: iso() };
+      return after(g, await mutateMember(g.link.memberKey, (data) => {
         const rows = items.map((it) => ({ id: rid('g', 6), ...it, unitLabel: null, checked: false, source: 'trainer', loggedBy: by }));
         return { data: { ...data, groceries: [...rows, ...(Array.isArray(data.groceries) ? data.groceries : [])] }, result: { ids: rows.map((r) => r.id) } };
-      });
-    },
-    async 'trainer.assign'(body) {
-      const g = await trainerGate(body, 'set_targets');
-      if (g.fail) return g.fail;
+      }), 'addShopping');
+    } },
+    removeShopping: { scope: 'add_shopping', async run(g, body) {
+      const id = String(body.itemId || '');
+      if (!id) return R(400, { error: 'Which item?' });
+      const over = await spendWrite(g);
+      if (over) return over;
+      return mutateMember(g.link.memberKey, (data) => {
+        const list = Array.isArray(data.groceries) ? data.groceries : [];
+        const found = list.find((x) => x && x.id === id);
+        if (!found || found.source !== 'trainer' || !ownedBy(found, g)) return { error: 'You can only remove items you added.', status: 404 };
+        if (found.checked) return { error: 'They’ve already ticked that one off, so it stays on their list.', status: 409 };
+        return { data: { ...data, groceries: list.filter((x) => x !== found) }, result: { removed: id } };
+      }, MAX_BYTES);
+    } },
+    assign: { scope: 'set_targets', async run(g, body) {
       const kind = ['targets', 'goal', 'note'].includes(body.kind) ? body.kind : null;
       const d = kind ? sanitizeAssignment(kind, body.data) : null;
       if (!d) return R(400, { error: kind === 'targets' ? 'Set at least one of protein, carbs or fat.' : 'Write something first.' });
@@ -580,37 +822,41 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       }
       const over = await spendWrite(g);
       if (over) return over;
-      return mutateMember(g.link.memberKey, (data) => {
+      return after(g, await mutateMember(g.link.memberKey, (data) => {
         const list = Array.isArray(data.assignments) ? data.assignments : [];
         const isRemoved = (a) => !!(a && typeof a === 'object' && a.removed);
         const live = list.filter((a) => !isRemoved(a));
         if (live.length >= LIMITS.assignments) return { error: 'Your client has too many targets, goals and notes — remove some first.', status: 409 };
         // removal records are kept, newest first, up to a limit
         const removed = list.filter(isRemoved).sort((a, b) => String((b.removed || {}).at).localeCompare(String((a.removed || {}).at))).slice(0, LIMITS.removedAssignmentsKept);
-        const rec = { id: rid('a', 6), kind, data: d, by: { trainerId: g.trainer.id, name: g.trainer.name }, at: iso() };
+        const rec = { id: rid('a', 6), kind, data: d, by: byOf(g), at: iso() };
         return { data: { ...data, assignments: [rec, ...live, ...removed] }, result: { id: rec.id } };
-      });
-    },
-    async 'trainer.removeAssignment'(body) {
-      const g = await trainerGate(body, 'set_targets');
-      if (g.fail) return g.fail;
+      }), kind);
+    } },
+    removeAssignment: { scope: 'set_targets', async run(g, body) {
       const id = String(body.assignmentId || '');
       const over = await spendWrite(g);
       if (over) return over;
       return mutateMember(g.link.memberKey, (data) => {
         const list = Array.isArray(data.assignments) ? data.assignments : [];
         const found = list.find((a) => a && a.id === id && !a.removed);
-        if (!found || !found.by || found.by.trainerId !== g.trainer.id) return { error: 'You can only remove what you set.', status: 404 };
+        if (!found || !found.by || found.by.trainerId !== g.actor.id) return { error: 'You can only remove what you set.', status: 404 };
         // kept as a record of who removed it and when; never shown or used again
-        const gone = { ...found, removed: { trainerId: g.trainer.id, name: g.trainer.name, at: iso() } };
+        const gone = { ...found, removed: { trainerId: g.actor.id, name: g.actor.name, at: iso() } };
         return { data: { ...data, assignments: list.map((a) => (a === found ? gone : a)) }, result: { removed: id } };
       }, MAX_BYTES);
-    },
+    } },
+  };
+  for (const [name, w] of Object.entries(writes)) {
+    actions[`trainer.${name}`] = async (body) => { const g = await trainerGate(body, w.scope); return g.fail ? g.fail : w.run(g, body); };
+    actions[`agent.${name}`] = async (body) => { const g = await agentGate(body, w.scope); return g.fail ? g.fail : w.run(g, body); };
+  }
+  Object.assign(actions, {
     async 'trainer.unlink'(body) {
       const t = await authTrainer(body.key);
       if (!t) return R(401, { error: 'That trainer key isn’t recognised.' });
       const link = await getLink(body.clientId);
-      if (!link || link.trainerId !== t.id) return R(404, { error: 'That client isn’t linked to you.' });
+      if (!link || isAgent(link) || link.trainerId !== t.id) return R(404, { error: 'That client isn’t linked to you.' });
       await removeLink(link);
       return R(200, { ok: true });
     },
@@ -620,7 +866,7 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       await deleteTrainer(t);
       return R(200, { ok: true });
     },
-  };
+  });
 
   async function handle(body, ctx = {}) {
     const fn = Object.prototype.hasOwnProperty.call(actions, body && body.action) ? actions[body.action] : null;

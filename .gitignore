@@ -13,3 +13,6 @@ dev-dist/
 # Git Bash on Windows can turn `/dev/null` or `> nul` into a real file
 # called nul when it is handed to a native CLI. Never stage one.
 nul
+
+# screenshots from test/browser/elite-walkthrough.mjs
+elite-screens/

@@ -196,9 +196,15 @@ describe('a trainer edits and removes only what he made', () => {
     await t.act('trainer.logWorkout', { key: lee.key, clientId: lee.clientId, workout: workout('Lee') });
     await t.act('trainer.addShopping', { key: lee.key, clientId: lee.clientId, items: [{ name: 'Lee item' }] });
     const myItem = await t.act('trainer.addShopping', { key: dana.key, clientId: dana.clientId, items: [{ name: 'Dana item' }] });
+    // one of his items the member has already ticked off: it is not his to correct any more
+    const ticked = (await t.act('trainer.addShopping', { key: dana.key, clientId: dana.clientId, items: [{ name: 'Dana ticked' }] })).body.ids[0];
+    const b = t.blobOf(MEMBER);
+    b.groceries = b.groceries.map((g: any) => (g.id === ticked ? { ...g, checked: true } : g));
+    expect((await t.push(MEMBER, t.revOf(MEMBER), b)).status).toBe(200);
     const s = (await t.act('trainer.client', { key: dana.key, clientId: dana.clientId, today: TODAY })).body.summary;
     expect(s.yourWorkouts.map((w: any) => w.id)).toEqual([mine.body.id]);
     expect(s.yourShopping.map((g: any) => g.id)).toEqual(myItem.body.ids);
+    expect(s.yourShopping.map((g: any) => g.id)).not.toContain(ticked);
     // the 14-day list carries an id only on his own workouts
     const withIds = s.training.workouts.filter((w: any) => w.id);
     expect(withIds.map((w: any) => w.id)).toEqual([mine.body.id]);
@@ -279,6 +285,8 @@ describe('a trainer write tells the member’s devices, at most once per 10 minu
     t.pushes.length = 0;
     expect((await t.act('trainer.removeWorkout', { key: d.key, clientId: d.clientId, workoutId: w.body.id })).status).toBe(200);
     expect((await t.act('trainer.addShopping', { key: d.key, clientId: d.clientId, items: [{ name: 'Rice' }] })).status).toBe(403);
+    // refused inside the compare-and-set (not his record), after the gate has passed
+    expect((await t.act('trainer.editWorkout', { key: d.key, clientId: d.clientId, workoutId: 'w_not_his', workout: workout() })).status).toBe(404);
     expect(t.pushes).toHaveLength(0);
     // control: an allowed write in the same state does send
     await t.act('trainer.logWorkout', { key: d.key, clientId: d.clientId, workout: workout() });

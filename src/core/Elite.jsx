@@ -968,7 +968,7 @@ export function EliteAdminModal({ open, onClose, token }) {
           {(c.status === 'paused' || c.status === 'lapsed') && <SmallBtn onClick={() => setActive(c.id, true)} disabled={!!busy}><Play size={12} /> Resume</SmallBtn>}
         </div>
       ))}
-      <Note style={{ marginTop: 6 }}>A code is shown once, when it is made; here it is the start of its fingerprint. Codes made before this list existed are not on it — pause those with their code (admin.setElite). Pausing deletes nothing; resuming a code whose date has passed makes it open-ended.</Note>
+      <Note style={{ marginTop: 6 }}>A code is shown once, when it is made; here it is the start of its fingerprint. Codes made before this list existed are not on it — pause those with their code (admin.setElite). Pausing deletes nothing and keeps the end date; Resume on a paused code keeps it too. Resume on a code shown as ended (date passed) makes it open-ended.</Note>
       <Label style={{ marginTop: 18, marginBottom: 6 }}>Trainers</Label>
       {trainers && trainers.length === 0 && <Note>No trainer accounts.</Note>}
       {trainers && trainers.map((t) => (

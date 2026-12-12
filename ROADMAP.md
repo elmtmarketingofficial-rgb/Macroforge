@@ -299,6 +299,47 @@ outside this file and need someone with edit rights on them:
    engineering side owes him a one-page choice, not a recommendation.
    *Raised 9 Nov.*
 
+## "Plan my week for me" — decided 12 Dec 2026
+
+Ethan, 12 Dec 2026, after looking at whipp.app: *"not the app itself, but we
+need to have that as part of the weekly planning as that IS EXACTLY WHAT WEVE
+BEEN MISSING. it makes it easy for consumer, and then also justifies a price
+too."*
+
+What that means here (whipp's public page, read 12 Dec): a few answers once
+(weekly budget, what matters to you, foods you never want, what your kitchen
+has), then a full week of meals in about a minute, ONE shopping list grouped
+by aisle with an estimated total, recipe cards with steps and macros, and
+"swap this meal" that updates the list and the total. We build our own
+version of the idea. Nothing of theirs is copied: no name, words, images or
+recipes.
+
+Why it fits the numbers above: nobody has ever generated a week's plan, and
+the people who opened the app since 9 Nov logged nothing. The current planner
+asks for a stocked shopping list before it will plan, which is work before
+any reward. This gives the reward first.
+
+Decided defaults (change them by saying so):
+- **Both ways stay.** "Plan my week for me" becomes the main way in; the
+  existing plan-from-your-list-and-pantry stays. Food already in the pantry
+  is used first and left off the shopping list.
+- **Free for everyone while the rule above holds.** It is the first thing a
+  price would rest on once activation is proven, but no billing, paywall or
+  price is built for it now.
+- **Honest money.** Prices are US averages from public sources where they
+  exist, marked as estimates where they do not; the total says "about" and
+  names its basis. If the week cannot fit the budget the app says so
+  (constraint 4).
+- **Whole foods only** in the recipe library (constraint 1); macros computed
+  from the food data, never guessed.
+- **Not in the first version** (each needs an outside account or more work):
+  real prices from your own store, sending the list to a store or delivery
+  app, importing a recipe from a link or photo, cooking for a household.
+
+Status 12 Dec: being built on a branch; not live.
+
+---
+
 ## Elite and the trainer side — decided 7 Dec 2026
 
 Ethan raised a personal-trainer side on 7 Dec 2026 and answered the plan

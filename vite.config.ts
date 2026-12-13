@@ -9,6 +9,7 @@ export default defineConfig({
       input: {
         main: resolve(__dirname, 'index.html'),
         landing: resolve(__dirname, 'landing.html'), // promo/signup page at /join
+        connect: resolve(__dirname, 'connect.html'), // an assistant's approval page at /connect
       },
     },
   },

@@ -5,7 +5,7 @@
    TrainerModal    Settings → I'm a personal trainer: the trainer's own screen
    TrainerCoachCard  Coach tab: what the member's trainer (or assistant) set
    CoachChat       Coach tab: the Elite coach chat
-   AgentsSection   Settings → Elite: connect / remove an AI assistant
+   AssistantsModal Settings → AI assistants: connect / approve / remove an AI assistant (every member)
    EliteAdminModal Settings → Elite admin (developer mode): codes, members, trainers
 
    Every server call goes to /api/elite. The rules live there and in
@@ -13,11 +13,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Crown, Users, UserPlus, Send, KeyRound, ShieldCheck, StickyNote, Flag, MessageCircle, UserMinus,
-  Eye, EyeOff, Check, X, Plus, Trash2, Target, Dumbbell, ShoppingCart, ChevronLeft, ChevronRight, RefreshCw, Pause, Play,
+  Eye, EyeOff, Check, X, Plus, Trash2, Target, Dumbbell, ShoppingCart, ChevronLeft, ChevronRight, ChevronDown, RefreshCw, Pause, Play, Bot, Smartphone,
 } from 'lucide-react';
 import { T, MACROS, MK, mono } from './tokens';
 import { Card, Label, Modal, PrimaryBtn, Chip, NumField, TextField, Select, MIcon } from './App.jsx';
-import { SCOPES, AGENT_SCOPES, GROCERY_CATEGORIES, activeAssignments, describeAccess, agentLabel, calsFrom, num } from '../lib/elite.js';
+import { SCOPES, AGENT_SCOPES, GROCERY_CATEGORIES, activeAssignments, describeAccess, agentLabel, shareSummary, calsFrom, num } from '../lib/elite.js';
 import { todayISO, fmtDate } from '../lib/engine';
 import { makeSyncCode } from '../lib/sync';
 
@@ -216,35 +216,241 @@ export function EliteModal({ open, onClose, syncCode, onCreateSync, elite, onRef
             </>
           ))}
           <Err>{err}</Err>
-          <AgentsSection syncCode={syncCode} agents={elite?.agents || []} onRefresh={onRefresh} />
         </>
       )}
     </Modal>
   );
 }
 
-/* Settings → Elite → Connect an AI assistant. The member names it and ticks
-   what it may see and do (nothing is ticked to start); the key is shown once
-   and the server keeps only its hash. Removing it stops the key at once. */
-function AgentsSection({ syncCode, agents, onRefresh }) {
+/* ================= Settings → AI assistants =================
+   Open to every member (Ethan, 12 Dec 2026), unless the server's one switch
+   (ASSISTANTS_NEED_ELITE) puts it back behind Elite — member.status says
+   which. An assistant reads the member's synced copy, so sync comes first.
+
+   Leads with the hosted link (Claude and ChatGPT add it as a connector and
+   the member approves on MacroForge's own page); approving a connection
+   started on another device by its short code; the connected list; and the
+   key route for other programs, under "Other assistants (advanced)". */
+export const CONNECT_URL = 'https://macroforge.club/mcp';
+const myZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; } };
+
+function AgentTicks({ scopes, onToggle }) {
+  return (
+    <div className="flex flex-col gap-2 mb-3">
+      {AGENT_SCOPES.map((s) => (
+        <button key={s.id} onClick={() => onToggle(s.id)} className="flex items-start gap-2 text-left" data-agent-scope={s.id} role="checkbox" aria-checked={scopes.includes(s.id)}>
+          <span className="flex items-center justify-center rounded shrink-0" style={{ width: 16, height: 16, marginTop: 1, border: `1.5px solid ${scopes.includes(s.id) ? T.lime : T.borderHi}`, background: scopes.includes(s.id) ? T.lime : 'transparent' }}>
+            {scopes.includes(s.id) && <Check size={11} style={{ color: '#0c0c0e' }} strokeWidth={3} />}
+          </span>
+          <span className="text-xs" style={{ color: T.muted, lineHeight: 1.45 }}>
+            <span style={{ color: s.kind === 'change' ? T.orange : T.text, fontWeight: 700 }}>{s.kind === 'change' ? 'Change: ' : 'See: '}</span>
+            <b style={{ color: T.text }}>{s.label}</b> — {s.detail}
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Who a connection request comes from, as far as its return address proves. */
+function ClientWho({ client }) {
+  if (!client) return null;
+  /* a code from another device: MacroForge can't see who holds that page, so it vouches for no one */
+  if (client.viaCode) {
+    return (
+      <>
+        <Note style={{ color: T.muted }}>{client.name ? <>It calls itself “{client.name}” and </> : 'It '}returns to {client.host}.</Note>
+        <Note style={{ color: T.orange, marginTop: 6 }}>MacroForge can’t check who has the page showing this code open. Whoever does gets what you tick, so approve only a page you opened yourself, just now.</Note>
+        {client.mismatch && <Note style={{ color: T.orange, marginTop: 6 }}>Careful: it uses a well-known name but returns to {client.host}, which is not that company’s address.</Note>}
+      </>
+    );
+  }
+  return (
+    <>
+      <Note style={{ color: T.muted }}>
+        {client.brand ? <>{client.brand}, made by {client.company}. It returns to {client.host}.</>
+          : client.local ? <>A program on the other computer{client.name ? <> calling itself “{client.name}”</> : null}, at {client.host}.</>
+            : <>{client.name ? <>An app calling itself “{client.name}”, </> : 'An app '}at {client.host}.</>}
+      </Note>
+      {client.mismatch && <Note style={{ color: T.orange, marginTop: 6 }}>Careful: it uses a well-known name but returns to {client.host}, which is not that company’s address. Only approve it if you set it up yourself.</Note>}
+    </>
+  );
+}
+
+function Steps({ title, steps, note }) {
+  return (
+    <div className="mb-3">
+      <div className="text-xs mb-1" style={{ color: T.text, fontWeight: 700 }}>{title}</div>
+      <ol className="text-xs" style={{ color: T.muted, lineHeight: 1.55, paddingLeft: 18, listStyle: 'decimal' }}>
+        {steps.map((s, i) => <li key={i}>{s}</li>)}
+      </ol>
+      {note && <Note style={{ marginTop: 4 }}>{note}</Note>}
+    </div>
+  );
+}
+
+/* a connection started on another device: its page shows an eight-character code */
+function PairApprove({ syncCode, onDone }) {
+  const [pairCode, setPairCode] = useState('');
+  const [found, setFound] = useState(null); // { client, allowed, message, assistants, max }
+  const [scopes, setScopes] = useState([]);
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const [done, setDone] = useState('');
+  const toggle = (id) => setScopes((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+  const reset = () => { setFound(null); setScopes([]); setPairCode(''); setErr(''); };
+  const lookup = async () => {
+    if (busy || !pairCode.trim()) return;
+    setBusy('lookup'); setErr(''); setDone('');
+    const r = await eliteApi('member.pairLookup', { code: syncCode, pairCode });
+    setBusy('');
+    if (!r.ok) { setErr(r.error); return; }
+    setFound(r); setScopes([]);
+  };
+  const approve = async () => {
+    if (busy || !found || !scopes.length) return;
+    setBusy('approve'); setErr('');
+    const r = await eliteApi('member.pairApprove', { code: syncCode, pairCode, scopes, tz: myZone() });
+    setBusy('');
+    if (!r.ok) { setErr(r.error); return; }
+    const who = found.client.label || 'The assistant';
+    reset();
+    setDone(`Approved. ${who} finishes connecting on the other device.`);
+    await onDone();
+  };
+  const deny = async () => {
+    if (busy || !found) return;
+    setBusy('deny'); setErr('');
+    const r = await eliteApi('member.pairDeny', { code: syncCode, pairCode });
+    setBusy('');
+    if (!r.ok) { setErr(r.error); return; }
+    reset();
+    setDone('Turned down. Nothing was shared.');
+  };
+  const summary = found ? shareSummary(scopes, found.client) : null;
+  return (
+    <div className="mt-4" data-pair-approve>
+      <Label style={{ marginBottom: 6 }}>Approve a connection</Label>
+      {!found ? (
+        <>
+          <Note style={{ marginBottom: 8 }}>Connecting on a computer where MacroForge isn’t set up? Choose “Approve on my phone” on its MacroForge page, then enter the code it shows.</Note>
+          <Note style={{ marginBottom: 8, color: T.orange }}>Only enter a code from a page you opened yourself, just now. MacroForge never asks for this code by message, email or call: anyone who sends you one is asking for your data.</Note>
+          <div className="flex gap-2">
+            <CodeInput value={pairCode} onChange={setPairCode} placeholder="K7QP-M2XD" onEnter={lookup} />
+            <SmallBtn onClick={lookup} disabled={!!busy}><Smartphone size={12} /> {busy === 'lookup' ? '…' : 'Check'}</SmallBtn>
+          </div>
+        </>
+      ) : (
+        <div className="rounded-xl p-3" style={{ background: T.bg, border: `1px solid ${T.borderHi}` }}>
+          <div className="text-sm mb-1" style={{ color: T.text, fontWeight: 700 }}>Let {found.client.label || found.client.host} see and do:</div>
+          <ClientWho client={found.client} />
+          {found.startedAt && <Note style={{ marginTop: 4 }}>Started {Math.max(0, Math.round((Date.now() - Date.parse(found.startedAt)) / 60000))} min ago. If you didn’t just start this yourself, turn it down.</Note>}
+          {!found.allowed ? (
+            <>
+              <Note style={{ marginTop: 10, color: T.text }}>{found.message || 'Connecting an AI assistant isn’t part of your MacroForge plan.'}</Note>
+              <div className="flex gap-2 mt-3"><button onClick={deny} className="flex-1 rounded-xl py-2.5 text-sm" style={{ background: T.panel2, border: `1px solid ${T.border}`, color: T.muted, fontWeight: 700 }}>Turn it down</button></div>
+            </>
+          ) : (
+            <>
+              <Note style={{ margin: '10px 0 8px' }}>Nothing is ticked yet: tick only what you want it to have.</Note>
+              <AgentTicks scopes={scopes} onToggle={toggle} />
+              <div className="rounded-xl p-3 mb-3" data-disclosure style={{ border: `1px solid ${summary.health ? 'rgba(255,122,69,0.55)' : T.borderHi}` }}>
+                {summary.health && <div className="text-xs mb-1" style={{ color: T.orange, fontWeight: 800 }}>Health information leaves MacroForge: it goes to {summary.to}</div>}
+                <Note style={{ color: T.muted }}>{summary.text}</Note>
+              </div>
+              <div className="flex gap-2">
+                <button onClick={deny} disabled={!!busy} className="flex-1 rounded-xl py-2.5 text-sm" style={{ background: T.panel2, border: `1px solid ${T.border}`, color: T.muted, fontWeight: 700 }}>{busy === 'deny' ? '…' : 'Turn it down'}</button>
+                <div className="flex-1"><PrimaryBtn onClick={approve} full dim={!scopes.length}>{busy === 'approve' ? 'Approving…' : 'Approve'}</PrimaryBtn></div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      {done && <Note style={{ marginTop: 8, color: T.lime }}>{done}</Note>}
+      <Err>{err}</Err>
+    </div>
+  );
+}
+
+/* For programs that take a key instead of a link. The member names it and
+   ticks what it may see and do (nothing is ticked to start); the key is shown
+   once and the server keeps only its hash. Removing it stops the key at once. */
+function KeyRoute({ syncCode, full, onRefresh }) {
+  const [shown, setShown] = useState(false);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const [scopes, setScopes] = useState([]);
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
   const [made, setMade] = useState(null); // {name, key} — shown once
-  const [confirmRemove, setConfirmRemove] = useState('');
   const toggle = (id) => setScopes((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
   const create = async () => {
     if (busy || !name.trim() || !scopes.length) return;
     setBusy('create'); setErr('');
-    const r = await eliteApi('member.createAgent', { code: syncCode, name, scopes });
+    const r = await eliteApi('member.createAgent', { code: syncCode, name, scopes, tz: myZone() });
     setBusy('');
     if (!r.ok) { setErr(r.error); return; }
     setMade({ name: r.agent.agent.name, key: r.key });
     setOpen(false); setName(''); setScopes([]);
     await onRefresh();
   };
+  return (
+    <div className="mt-5 pt-4" style={{ borderTop: `1px solid ${T.border}` }}>
+      <button onClick={() => setShown(!shown)} className="flex items-center gap-1 text-xs" style={{ color: T.muted, fontWeight: 700 }} data-advanced aria-expanded={shown}>
+        <ChevronDown size={14} style={{ transform: shown ? 'none' : 'rotate(-90deg)', transition: 'transform .15s' }} /> Other assistants (advanced)
+      </button>
+      {shown && (
+        <div className="mt-3">
+          <Note style={{ marginBottom: 10 }}>For a program that takes a key instead of a link, such as one you run on your own computer. You make a key here and paste it into the program yourself.</Note>
+          {made && (
+            <div className="rounded-xl p-3 mb-3" style={{ background: T.bg, border: '1px solid rgba(203,255,58,0.35)' }}>
+              <div className="text-sm mb-1" style={{ color: T.text, fontWeight: 700 }}>{made.name}’s key — copy it now</div>
+              <div className="flex items-center gap-2 mb-2">
+                <div className="flex-1 min-w-0 break-all" style={{ ...mono, fontSize: 12, color: T.lime }} data-agent-key>{made.key}</div>
+                <CopyBtn text={made.key} />
+              </div>
+              <Note>This is the only time it is shown. Paste it where the program asks for a MacroForge key (MACROFORGE_AGENT_KEY). Anyone with this key gets what you ticked, until you remove it in this screen.</Note>
+              <button onClick={() => setMade(null)} className="text-xs mt-2" style={{ color: T.faint }}>I’ve saved it</button>
+            </div>
+          )}
+          {open ? (
+            <div className="rounded-xl p-3" style={{ background: T.bg, border: `1px solid ${T.borderHi}` }}>
+              <Label style={{ marginBottom: 4 }}>Name it</Label>
+              <div className="mb-3"><TextField value={name} onChange={setName} placeholder="e.g. Claude Desktop" /></div>
+              <Note style={{ marginBottom: 8 }}>Tick what it can see and do. It never gets your sync code.</Note>
+              <AgentTicks scopes={scopes} onToggle={toggle} />
+              {scopes.length > 0 && <Note style={{ marginBottom: 10, color: T.muted }}>{describeAccess([], [{ agent: { name: name || 'The assistant' }, scopes }])}</Note>}
+              <div className="flex gap-2">
+                <button onClick={() => { setOpen(false); setErr(''); }} className="flex-1 rounded-xl py-2.5 text-sm" style={{ background: T.panel2, border: `1px solid ${T.border}`, color: T.muted, fontWeight: 700 }}>Cancel</button>
+                <div className="flex-1"><PrimaryBtn onClick={create} full dim={!scopes.length || !name.trim()}>{busy === 'create' ? 'Making the key…' : 'Make the key'}</PrimaryBtn></div>
+              </div>
+            </div>
+          ) : full ? (
+            <Note>You have three assistants connected. Remove one to add another.</Note>
+          ) : (
+            <SmallBtn onClick={() => { setOpen(true); setMade(null); }}><KeyRound size={12} /> Make a key</SmallBtn>
+          )}
+          <Err>{err}</Err>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function AssistantsModal({ open, onClose, syncCode, onCreateSync, elite, onRefresh }) {
+  const [checked, setChecked] = useState(false);
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const [confirmRemove, setConfirmRemove] = useState('');
+  useEffect(() => {
+    if (!open) { setErr(''); setBusy(''); setConfirmRemove(''); setChecked(false); return; }
+    if (!syncCode) { setChecked(true); return; }
+    let live = true;
+    Promise.resolve(onRefresh()).finally(() => { if (live) setChecked(true); });
+    return () => { live = false; };
+  }, [open, syncCode]);
+  const agents = elite?.agents || [];
+  const allowed = !(elite && elite.assistantsNeedElite) || !!elite.active;
   const remove = async (linkId) => {
     if (confirmRemove !== linkId) { setConfirmRemove(linkId); setTimeout(() => setConfirmRemove(''), 3500); return; }
     setBusy('remove'); setErr('');
@@ -253,66 +459,75 @@ function AgentsSection({ syncCode, agents, onRefresh }) {
     if (!r.ok) { setErr(r.error); return; }
     await onRefresh();
   };
+  const turnOnSync = () => {
+    const code = onCreateSync();
+    // the first upload takes a moment; ask for the status once it has landed
+    setTimeout(() => onRefresh(code), 2500);
+  };
   return (
-    <div className="mt-5 pt-4" style={{ borderTop: `1px solid ${T.border}` }}>
-      <Label style={{ marginBottom: 8 }}>AI assistants</Label>
-      {made && (
-        <div className="rounded-xl p-3 mb-3" style={{ background: T.bg, border: '1px solid rgba(203,255,58,0.35)' }}>
-          <div className="text-sm mb-1" style={{ color: T.text, fontWeight: 700 }}>{made.name}’s key — copy it now</div>
-          <div className="flex items-center gap-2 mb-2">
-            <div className="flex-1 min-w-0 break-all" style={{ ...mono, fontSize: 12, color: T.lime }} data-agent-key>{made.key}</div>
-            <CopyBtn text={made.key} />
-          </div>
-          <Note>This is the only time it is shown. Put it in the MacroForge MCP server’s settings as MACROFORGE_AGENT_KEY (the server’s README shows how for Claude Desktop and Claude Code). Anyone with this key gets what you ticked, until you remove it here.</Note>
-          <button onClick={() => setMade(null)} className="text-xs mt-2" style={{ color: T.faint }}>I’ve saved it</button>
-        </div>
-      )}
-      {agents.length === 0 && !open && <Note style={{ marginBottom: 10 }}>None connected. An assistant such as Claude can read the parts of your data you choose, and add to them if you let it.</Note>}
-      <div className="flex flex-col gap-2 mb-3">
-        {agents.map((a) => (
-          <div key={a.linkId} className="rounded-xl p-3" style={{ background: T.panel2, border: `1px solid ${T.border}` }} data-agent-row={a.linkId}>
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-sm truncate" style={{ color: T.text, fontWeight: 700 }}>{agentLabel(a.agent.name)}</div>
-                <div style={{ fontSize: 11, color: T.faint }}>connected {shortDate(a.created)}</div>
-              </div>
-              <SmallBtn danger onClick={() => remove(a.linkId)} disabled={busy === 'remove'}>
-                <X size={12} /> {confirmRemove === a.linkId ? 'Tap again' : 'Remove'}
-              </SmallBtn>
-            </div>
-            <Note style={{ marginTop: 6 }}>{describeAccess([], [a])}</Note>
-          </div>
-        ))}
+    <Modal open={open} onClose={onClose} title="AI assistants" icon={<Bot size={16} style={{ color: T.lime }} />}>
+      <div className="text-sm mb-3" style={{ color: T.muted, lineHeight: 1.6 }}>
+        Let an assistant such as Claude or ChatGPT read the parts of your MacroForge data you choose, and add to them if you let it. It never gets your sync code.
       </div>
-      {open ? (
-        <div className="rounded-xl p-3" style={{ background: T.bg, border: `1px solid ${T.borderHi}` }}>
-          <Label style={{ marginBottom: 4 }}>Name it</Label>
-          <div className="mb-3"><TextField value={name} onChange={setName} placeholder="e.g. Claude Desktop" /></div>
-          <Note style={{ marginBottom: 8 }}>Tick what it can see and do. It never gets your sync code.</Note>
-          <div className="flex flex-col gap-2 mb-3">
-            {AGENT_SCOPES.map((s) => (
-              <button key={s.id} onClick={() => toggle(s.id)} className="flex items-start gap-2 text-left" data-agent-scope={s.id}>
-                <span className="flex items-center justify-center rounded shrink-0" style={{ width: 16, height: 16, marginTop: 1, border: `1.5px solid ${scopes.includes(s.id) ? T.lime : T.borderHi}`, background: scopes.includes(s.id) ? T.lime : 'transparent' }}>
-                  {scopes.includes(s.id) && <Check size={11} style={{ color: '#0c0c0e' }} strokeWidth={3} />}
-                </span>
-                <span className="text-xs" style={{ color: T.muted, lineHeight: 1.45 }}>
-                  <span style={{ color: s.kind === 'change' ? T.orange : T.text, fontWeight: 700 }}>{s.kind === 'change' ? 'Change: ' : 'See: '}</span>
-                  <b style={{ color: T.text }}>{s.label}</b> — {s.detail}
-                </span>
-              </button>
-            ))}
+      {!syncCode ? (
+        <>
+          <Note style={{ marginBottom: 10 }}>An assistant reads the copy that <b style={{ color: T.muted }}>device sync</b> keeps on MacroForge’s server, so sync comes first. Settings → Device sync shows your private code.</Note>
+          <PrimaryBtn onClick={turnOnSync} full>Turn on device sync</PrimaryBtn>
+        </>
+      ) : !checked ? (
+        <Note>Checking…</Note>
+      ) : !allowed ? (
+        <div data-not-on-plan><Note style={{ color: T.text }}>Connecting an AI assistant is part of Elite right now. Settings → Elite has the details.</Note></div>
+      ) : (
+        <>
+          <div className="rounded-xl p-3" style={{ background: T.bg, border: '1px solid rgba(203,255,58,0.35)' }} data-connect-card>
+            <Label style={{ marginBottom: 6 }}>Connect Claude or ChatGPT</Label>
+            <Note style={{ marginBottom: 8 }}>Add this link to your assistant. Nothing to install, and no key to copy.</Note>
+            <div className="flex items-center gap-2 rounded-lg px-3 py-2 mb-3" style={{ background: T.panel2, border: `1px solid ${T.border}` }}>
+              <div className="flex-1 min-w-0 break-all" style={{ ...mono, fontSize: 13, color: T.lime }} data-connect-url>{CONNECT_URL}</div>
+              <CopyBtn text={CONNECT_URL} label="Copy" />
+            </div>
+            <Steps title="Claude" steps={[
+              'In Claude, open Customize → Connectors and choose Add custom connector.',
+              'Paste the link and choose Connect.',
+              'A MacroForge page opens. Tick what Claude may see and do, then Approve.',
+            ]} note="Claude’s free plan allows one custom connector. Once added, it works in Claude on the web, desktop and phone." />
+            <Steps title="ChatGPT" steps={[
+              'On chatgpt.com, open Plugins, choose +, and add a custom server.',
+              'Name it MacroForge, paste the link as its address, and create it.',
+              'A MacroForge page opens. Tick what ChatGPT may see and do, then Approve.',
+            ]} note="ChatGPT lets Business, Enterprise and Edu workspaces add their own, on the web." />
           </div>
-          {scopes.length > 0 && <Note style={{ marginBottom: 10, color: T.muted }}>{describeAccess([], [{ agent: { name: name || 'The assistant' }, scopes }])}</Note>}
-          <div className="flex gap-2">
-            <button onClick={() => { setOpen(false); setErr(''); }} className="flex-1 rounded-xl py-2.5 text-sm" style={{ background: T.panel2, border: `1px solid ${T.border}`, color: T.muted, fontWeight: 700 }}>Cancel</button>
-            <div className="flex-1"><PrimaryBtn onClick={create} full dim={!scopes.length || !name.trim()}>{busy === 'create' ? 'Making the key…' : 'Make the key'}</PrimaryBtn></div>
+
+          <PairApprove syncCode={syncCode} onDone={onRefresh} />
+
+          <div className="mt-5">
+            <Label style={{ marginBottom: 8 }}>Connected</Label>
+            {agents.length === 0 && <Note style={{ marginBottom: 10 }}>None yet.</Note>}
+            <div className="flex flex-col gap-2 mb-1">
+              {agents.map((a) => (
+                <div key={a.linkId} className="rounded-xl p-3" style={{ background: T.panel2, border: `1px solid ${T.border}` }} data-agent-row={a.linkId}>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-sm truncate" style={{ color: T.text, fontWeight: 700 }}>{agentLabel(a.agent.name)}</div>
+                      <div style={{ fontSize: 11, color: T.faint }}>{a.connector ? `through ${a.connector.host}${a.connector.via === 'code' ? ', approved with a code' : ''} · ` : 'with a key · '}connected {shortDate(a.created)}</div>
+                    </div>
+                    <SmallBtn danger onClick={() => remove(a.linkId)} disabled={busy === 'remove'}>
+                      <X size={12} /> {confirmRemove === a.linkId ? 'Tap again' : 'Remove'}
+                    </SmallBtn>
+                  </div>
+                  <Note style={{ marginTop: 6 }}>{describeAccess([], [a])}</Note>
+                </div>
+              ))}
+            </div>
+            {agents.length > 0 && <Note>Removing one stops it at once. What it added stays yours.</Note>}
+            <Err>{err}</Err>
           </div>
-        </div>
-      ) : agents.length < 3 && (
-        <SmallBtn onClick={() => { setOpen(true); setMade(null); }}><KeyRound size={12} /> Connect an AI assistant</SmallBtn>
+
+          <KeyRoute syncCode={syncCode} full={agents.length >= 3} onRefresh={onRefresh} />
+        </>
       )}
-      <Err>{err}</Err>
-    </div>
+    </Modal>
   );
 }
 
@@ -346,7 +561,7 @@ export function TrainerCoachCard({ targetsInfo, assignments, links, agents = [],
             </div>
           )}
         </div>
-      ) : <Note style={{ marginBottom: 8 }}>No targets from your trainer yet — the Coach uses your own.</Note>}
+      ) : <Note style={{ marginBottom: 8 }}>No targets from {links.length && agents.length ? 'your trainer or assistant' : links.length ? 'your trainer' : agents.length > 1 ? 'your assistants' : 'your assistant'} yet — the Coach uses your own.</Note>}
       {goals.length > 0 && (
         <div className="flex flex-col gap-1.5 mb-2">
           {goals.map((a) => (

@@ -8,7 +8,7 @@ describe('loadConfig', () => {
     const c = loadConfig({});
     expect(c.ok).toBe(false);
     expect(c.reason).toBe('no-agent-key');
-    expect(c.message).toMatch(/Settings → Elite → AI assistants/);
+    expect(c.message).toMatch(/Settings → AI assistants/);
   });
 
   it('no longer accepts a sync code, and says why without repeating it', () => {

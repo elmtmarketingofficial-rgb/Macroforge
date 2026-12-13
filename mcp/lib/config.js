@@ -2,8 +2,8 @@
    the machine over plaintext. Nothing here is written to disk, and no failure
    message ever contains the key itself.
 
-   The key is an assistant key the member made in the app (Settings → Elite →
-   AI assistants → Connect an AI assistant). It names exactly one link the
+   The key is an assistant key the member made in the app (Settings → AI
+   assistants → Other assistants (advanced) → Make a key). It names exactly one link the
    member approved, reaches only what they ticked, and stops working the
    moment they remove it. It is never the sync code: a sync code is the whole
    account, readable and writable, and cannot be withdrawn without moving
@@ -27,7 +27,7 @@ export function loadConfig(env = process.env) {
         (env.MACROFORGE_SYNC_CODE
           ? 'This server no longer reads by sync code — a sync code is your whole account, so it is not given to an assistant. Remove MACROFORGE_SYNC_CODE from this server\'s configuration. '
           : 'No assistant key configured. ') +
-        'In MacroForge (Elite): Settings → Elite → AI assistants → Connect an AI assistant. Name it, tick what it may see ' +
+        'In MacroForge: Settings → AI assistants → Other assistants (advanced) → Make a key. Name it, tick what it may see ' +
         'and do, and put the key it shows you in MACROFORGE_AGENT_KEY in this server\'s MCP configuration.',
     };
   }

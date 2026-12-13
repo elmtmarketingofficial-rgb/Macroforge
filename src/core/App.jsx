@@ -5,7 +5,7 @@ import {
   CalendarDays, BarChart3, Settings, Download, Upload, Copy, Trophy,
   Pause, Play, RotateCcw, Search, BookOpen, Utensils, Scale, Zap, Star,
   ChefHat, CalendarRange, Sparkles, ClipboardList, History, ArrowRight,
-  Globe, BadgeCheck, WifiOff, ScanLine, Bell, GlassWater, Package, RefreshCw, MessageSquare, Camera, Crown, Users
+  Globe, BadgeCheck, WifiOff, ScanLine, Bell, GlassWater, Package, RefreshCw, MessageSquare, Camera, Crown, Users, Bot
 } from 'lucide-react';
 import {
   num, round, calsFrom, e1rm, todayISO, parseISO, addDays, daysBetween, fmtDate,
@@ -25,7 +25,7 @@ import { generatePlan, takeFromPantry, returnToPantry, reconcileTaken, recipeCon
 import { remainingGap } from '../lib/pyramid';
 import { DEFAULT_MEALS, DEFAULT_SHOPPING, addMeal, kindForTime, migrateMeals, minutesOf, slotsOf, dueMealReminders, dueNudges, dueShoppingReminder, fireKey } from '../lib/reminders';
 import { makeSyncCode, normSyncCode, threeWayMerge, joinMerge, payloadsEqual, planPull, shouldMerge, SYNC_STORES } from '../lib/sync';
-import { resolveTargets, describeAccess, memberStamp, newFromTrainers, newsLine } from '../lib/elite.js';
+import { resolveTargets, describeAccess, memberStamp, newFromTrainers, newsLine, actorsInForce } from '../lib/elite.js';
 import { makeStarterLibrary, upgradeStarterLibrary, mergeStarterLibrary, STARTER_FOODS, STARTER_RECIPES } from '../lib/starter';
 import { trackOnce, trackDaily, hasFired } from '../lib/track';
 import { groupByAisle, aisleForCategory } from '../lib/aisles';
@@ -41,6 +41,7 @@ const TrainerModal = lazyElite('TrainerModal');
 const TrainerCoachCard = lazyElite('TrainerCoachCard');
 const CoachChat = lazyElite('CoachChat');
 const EliteAdminModal = lazyElite('EliteAdminModal');
+const AssistantsModal = lazyElite('AssistantsModal');
 /* "Plan my week for me" loads on demand too: the recipe library stays out of the main bundle */
 const lazyWeek = (name) => React.lazy(() => import('./WeekPlanner.jsx').then((m) => ({ default: m[name] })));
 const WeekPlanner = lazyWeek('WeekPlanner');
@@ -1046,7 +1047,7 @@ function PlanView({ settings, setSettings, plan, setPlan, groceries, setGrocerie
                 {es.map((e) => (
                   <div key={e.id} className="flex items-center gap-2 mt-1.5">
                     {libOf(e) ? (
-                      <button onClick={() => setCardFor({ lib: libOf(e), scale: num(e.servings) || 1 })} className="flex-1 min-w-0 text-sm line-clamp-2 text-left" style={{ fontWeight: 600, color: T.text, lineHeight: 1.3 }} title="Open the recipe">🍳 {e.name} <span style={{ color: T.lime, fontSize: 11 }}>recipe</span></button>
+                      <button onClick={() => setCardFor({ lib: libOf(e), scale: num(e.servings) || 1 })} className="flex-1 min-w-0 text-sm line-clamp-2 text-left" style={{ fontWeight: 600, color: T.text, lineHeight: 1.3 }} title="Open the recipe">🍳 {e.name} <span style={{ color: T.lime, fontSize: 11 }}>recipe</span>{e.loggedBy && e.loggedBy.name && <span style={{ color: T.orange, fontSize: 10, fontWeight: 700, marginLeft: 6 }}>{e.loggedBy.name}</span>}</button>
                     ) : (
                       <div className="flex-1 min-w-0 text-sm truncate" style={{ fontWeight: 600 }}>{e.refType === 'recipe' ? '🍳 ' : ''}{e.name}</div>
                     )}
@@ -1118,7 +1119,7 @@ function PlanView({ settings, setSettings, plan, setPlan, groceries, setGrocerie
                           {it.source === 'generated' && <span style={{ fontSize: 9, color: T.lime, background: T.limeDim, borderRadius: 5, padding: '1px 5px', marginLeft: 6, fontWeight: 700 }}>PLAN</span>}
                           {it.source === 'week' && <span style={{ fontSize: 9, color: T.lime, background: T.limeDim, borderRadius: 5, padding: '1px 5px', marginLeft: 6, fontWeight: 700 }}>WEEK</span>}
                           {num(it.price) > 0 && <span style={{ ...mono, fontSize: 11, color: T.faint, fontWeight: 500, marginLeft: 6 }}>~${num(it.price).toFixed(2)}{it.priceBasis === 'estimate' ? ' est.' : ''}</span>}
-                          {it.source === 'trainer' && <span title={it.loggedBy?.at ? `Added ${new Date(it.loggedBy.at).toLocaleDateString()}` : undefined} style={{ fontSize: 9, color: T.orange, background: 'rgba(255,122,69,0.13)', borderRadius: 5, padding: '1px 5px', marginLeft: 6, fontWeight: 700 }}>{String(it.loggedBy?.name || 'trainer').toUpperCase()}</span>}
+                          {(it.source === 'trainer' || (it.loggedBy && it.loggedBy.agent)) && <span title={it.loggedBy?.at ? `Added ${new Date(it.loggedBy.at).toLocaleDateString()}` : undefined} style={{ fontSize: 9, color: T.orange, background: 'rgba(255,122,69,0.13)', borderRadius: 5, padding: '1px 5px', marginLeft: 6, fontWeight: 700 }}>{String(it.loggedBy?.name || 'trainer').toUpperCase()}</span>}
                         </div>
                         <div className="flex items-center gap-2 mt-0.5" style={{ ...mono, fontSize: 11 }}>{MK.map((k) => <span key={k} style={{ color: MACROS[k].color }}>{round(num(it[k]) * q)}{k[0]}</span>)}<span style={{ color: T.faint }}>· {Math.round(calsFrom(it.protein, it.carbs, it.fat) * q)} kcal</span></div>
                       </div>
@@ -1577,8 +1578,7 @@ function CoachView({ settings, setSettings, log, workouts, weights, setWeights, 
   /* Elite with a linked trainer: whose targets are in force (see resolveTargets).
      For everyone else trainerTargets is false and the Coach is exactly as before. */
   const trainerTargets = !!targetsInfo && targetsInfo.source === 'trainer';
-  const eliteLinks = elite && elite.active ? elite.links || [] : [];
-  const eliteAgents = elite && elite.active ? elite.agents || [] : [];
+  const { links: eliteLinks, agents: eliteAgents } = actorsInForce(elite);
   const unit = settings.unit || 'lb';
   const [wizard, setWizard] = useState(false);
   const [range, setRange] = useState(14);
@@ -2364,7 +2364,7 @@ function ReportsModal({ open, onClose, token, localUnknowns }) {
     </Modal>
   );
 }
-function SyncModal({ open, onClose, meta, status, onCreate, onJoin, onSyncNow, onUnlink, onDeleteRemote, accessLine, eliteOn }) {
+function SyncModal({ open, onClose, meta, status, onCreate, onJoin, onSyncNow, onUnlink, onDeleteRemote, accessLine, eliteOn, agentsOn }) {
   const [joinCode, setJoinCode] = useState('');
   const [joinErr, setJoinErr] = useState('');
   const [joining, setJoining] = useState(false);
@@ -2448,10 +2448,10 @@ function SyncModal({ open, onClose, meta, status, onCreate, onJoin, onSyncNow, o
             <button onClick={() => { onUnlink(); onClose(); }} className="flex-1 rounded-lg py-2 text-xs" style={{ background: T.panel2, border: `1px solid ${T.border}`, color: T.muted, fontWeight: 600 }}>Unlink this device</button>
             <button onClick={() => { if (confirmDel) { onDeleteRemote(); onClose(); } else { setConfirmDel(true); setTimeout(() => setConfirmDel(false), 3500); } }}
               className="flex-1 rounded-lg py-2 text-xs" style={{ background: 'transparent', border: '1px solid rgba(255,107,107,0.4)', color: '#ff8a8a', fontWeight: 600 }}>
-              {confirmDel ? (eliteOn ? 'Tap again — also ends Elite & trainer links' : 'Tap again — deletes server copy') : 'Delete synced copy'}
+              {confirmDel ? (eliteOn ? 'Tap again — also ends Elite & trainer links' : agentsOn ? 'Tap again — also ends AI assistants' : 'Tap again — deletes server copy') : 'Delete synced copy'}
             </button>
           </div>
-          <div className="text-xs mt-2" style={{ color: T.faint }}>Unlinking or deleting never touches the data already on each device.{eliteOn ? ' Deleting the synced copy also switches Elite off for this code and removes every trainer link.' : ''}</div>
+          <div className="text-xs mt-2" style={{ color: T.faint }}>Unlinking or deleting never touches the data already on each device.{eliteOn ? ' Deleting the synced copy also switches Elite off for this code and removes every trainer link.' : ''}{agentsOn ? ' It also disconnects every AI assistant.' : ''}</div>
         </>
       )}
     </Modal>
@@ -2488,7 +2488,7 @@ function FeedbackModal({ open, onClose }) {
     </Modal>
   );
 }
-function SettingsModal({ open, onClose, onManageLibrary, onManageRecipes, onManageSchedule, onManageSync, syncLinked, onSendFeedback, onViewReports, hasAdmin, onExport, onImport, onCopyList, onClearAll, onAddStarterPack, onGetUpdates, foodCount, recipeCount, logCount, onElite, eliteSub, onTrainer, trainerSub, accessLine, onEliteAdmin }) {
+function SettingsModal({ open, onClose, onManageLibrary, onManageRecipes, onManageSchedule, onManageSync, syncLinked, onSendFeedback, onViewReports, hasAdmin, onExport, onImport, onCopyList, onClearAll, onAddStarterPack, onGetUpdates, foodCount, recipeCount, logCount, onElite, eliteSub, onAssistants, assistantsSub, onTrainer, trainerSub, accessLine, onEliteAdmin }) {
   const [confirm, setConfirm] = useState(false);
   const [copied, setCopied] = useState(false);
   const fileRef = useRef(null);
@@ -2507,6 +2507,7 @@ function SettingsModal({ open, onClose, onManageLibrary, onManageRecipes, onMana
         <Row icon={<ChefHat size={18} />} label="Recipes" sub={`${recipeCount} recipe${recipeCount === 1 ? '' : 's'}`} onClick={onManageRecipes} right={<ChevronRight size={16} style={{ color: T.faint }} />} />
         <Row icon={<Bell size={18} />} label="Meals & reminders" sub="Meal count, times, notifications, daily extras" onClick={onManageSchedule} right={<ChevronRight size={16} style={{ color: T.faint }} />} />
         <Row icon={<RefreshCw size={18} />} label="Device sync" sub={syncLinked ? 'Linked — phone & desktop share one history' : 'Local only — link your other devices'} onClick={onManageSync} right={<ChevronRight size={16} style={{ color: T.faint }} />} />
+        {onAssistants && <Row icon={<Bot size={18} />} label="AI assistants" sub={assistantsSub} onClick={onAssistants} right={<ChevronRight size={16} style={{ color: T.faint }} />} />}
         {onElite && <Row icon={<Crown size={18} />} label="Elite" sub={eliteSub} onClick={onElite} right={<ChevronRight size={16} style={{ color: T.faint }} />} />}
         {onTrainer && <Row icon={<Users size={18} />} label="I'm a personal trainer" sub={trainerSub} onClick={onTrainer} right={<ChevronRight size={16} style={{ color: T.faint }} />} />}
         {onGetUpdates && <Row icon={<Bell size={18} />} label="Updates & photo scans" sub="Add your email for beta news and 30 photo scans a day" onClick={onGetUpdates} right={<ChevronRight size={16} style={{ color: T.faint }} />} />}
@@ -2740,6 +2741,7 @@ export default function App() {
   const [chatLog, setChatLog] = usePersistentState('mf2_chat', []);
   const ready = sL && fL && rL && lL && pL && gL && paL && waL && uL && wL && roL && weL && mL && syL && sdL && svL && obL && ivL && asL && elL;
   const [eliteOpen, setEliteOpen] = useState(false);
+  const [assistantsOpen, setAssistantsOpen] = useState(false);
   const [trainerOpen, setTrainerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
@@ -2758,14 +2760,14 @@ export default function App() {
   const meals = mealsOf(settings);
   /* Elite status only counts for the sync code it was read for. */
   const elite = eliteState && syncMeta?.code && eliteState.code === syncMeta.code ? eliteState : null;
-  const eliteLinks = elite && elite.active ? elite.links || [] : [];
-  const eliteAgents = elite && elite.active ? elite.agents || [] : [];
-  // an AI assistant the member connected counts like a trainer for what it set
+  /* a trainer counts while Elite is active; an AI assistant the member
+     connected counts like a trainer for what it set, whenever it may act */
+  const { links: eliteLinks, agents: eliteAgents } = actorsInForce(elite);
   const linkedTrainerIds = useMemo(() => [...eliteLinks.map((l) => l.trainer.id), ...eliteAgents.map((a) => a.agent.id)], [elite]);
   /* Whose daily targets are in force. Only an Elite member with a linked
      trainer can get anything but their own; for everyone else effSettings is
      the very same object as settings, so every screen behaves as before. */
-  const targetsInfo = useMemo(() => resolveTargets({ settings, assignments, eliteActive: !!elite?.active, linkedTrainerIds }), [settings, assignments, elite, linkedTrainerIds]);
+  const targetsInfo = useMemo(() => resolveTargets({ settings, assignments, eliteActive: eliteLinks.length + eliteAgents.length > 0, linkedTrainerIds }), [settings, assignments, elite, linkedTrainerIds]); // eslint-disable-line react-hooks/exhaustive-deps
   const effSettings = useMemo(() => (targetsInfo.source === 'trainer' ? { ...settings, goals: targetsInfo.goals } : settings), [settings, targetsInfo]);
   /* the one sentence every privacy line uses while a trainer or assistant is linked */
   const accessLine = describeAccess(eliteLinks, eliteAgents);
@@ -3104,10 +3106,11 @@ export default function App() {
     const meta = syncRef.current.meta;
     if (!meta?.code) return;
     const hadElite = !!(elite && (elite.active || (elite.links || []).length));
+    const hadAgents = !!(elite && (elite.agents || []).length);
     try { await fetch('/api/sync', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: meta.code }) }); } catch {}
     syncUnlink();
     setEliteState(null);
-    setNotice(hadElite ? 'Synced copy deleted, Elite and trainer links ended — data stays on each device.' : 'Synced copy deleted — data stays on each device.');
+    setNotice(hadElite ? `Synced copy deleted, Elite${hadAgents ? ', trainer links and AI assistants' : ' and trainer links'} ended — data stays on each device.` : hadAgents ? 'Synced copy deleted, AI assistants disconnected — data stays on each device.' : 'Synced copy deleted — data stays on each device.');
   };
   /* Elite status comes from the server for this device's sync code. Asked for
      when the Elite screen opens, and on load only by a device that was already
@@ -3119,7 +3122,7 @@ export default function App() {
       const r = await fetch('/api/elite', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'member.status', code }) });
       if (!r.ok) return null;
       const d = await r.json();
-      const next = { code, active: !!d.elite?.active, since: d.elite?.since || null, until: d.elite?.until || null, links: Array.isArray(d.links) ? d.links : [], agents: Array.isArray(d.agents) ? d.agents : [], at: Date.now() };
+      const next = { code, active: !!d.elite?.active, since: d.elite?.since || null, until: d.elite?.until || null, links: Array.isArray(d.links) ? d.links : [], agents: Array.isArray(d.agents) ? d.agents : [], assistantsNeedElite: !!d.assistantsNeedElite, at: Date.now() };
       setEliteState(next);
       return next;
     } catch { return null; }
@@ -3321,6 +3324,8 @@ export default function App() {
         onExport={exportData} onImport={importFile} onCopyList={copyList} onClearAll={clearAll}
         onAddStarterPack={() => { setSettingsOpen(false); addStarterPack(); }}
         foodCount={foods.length} recipeCount={recipes.length} logCount={log.length}
+        onAssistants={() => { setSettingsOpen(false); setAssistantsOpen(true); }}
+        assistantsSub={(elite?.agents || []).length ? `${elite.agents.length} connected` : 'Connect Claude or ChatGPT'}
         onElite={() => { setSettingsOpen(false); setEliteOpen(true); }}
         eliteSub={elite?.active ? (eliteLinks.length ? `On — linked to ${eliteLinks.map((l) => l.trainer.name).join(' & ')}` : 'On — link your trainer') : elite?.since ? 'Paused' : 'Have an Elite code? Enter it here'}
         onTrainer={() => { setSettingsOpen(false); setTrainerOpen(true); }}
@@ -3332,7 +3337,7 @@ export default function App() {
       <ReportsModal open={reportsOpen} onClose={() => setReportsOpen(false)} token={adminToken} localUnknowns={unknownScans} />
       <SyncModal open={syncOpen} onClose={() => setSyncOpen(false)} meta={syncMeta} status={syncStatus}
         onCreate={syncCreate} onJoin={syncJoin} onSyncNow={doSync} onUnlink={syncUnlink} onDeleteRemote={syncDeleteRemote}
-        accessLine={accessLine} eliteOn={!!(elite && (elite.active || elite.since || (elite.links || []).length))} />
+        accessLine={accessLine} eliteOn={!!(elite && (elite.active || elite.since || (elite.links || []).length))} agentsOn={!!(elite && (elite.agents || []).length)} />
       <FeedbackModal open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
       <Modal open={emailOpen} onClose={() => setEmailOpen(false)} title="Updates & photo scans" icon={<Bell size={16} style={{ color: T.lime }} />}>
         <EmailPrompt inModal onDismiss={() => setEmailOpen(false)} onKeyRedeemed={() => { setInvited(true); setEmailOpen(false); }} accessLine={accessLine} />
@@ -3351,6 +3356,12 @@ export default function App() {
       {eliteOpen && (
         <Suspense fallback={null}>
           <EliteModal open={eliteOpen} onClose={() => setEliteOpen(false)} syncCode={syncMeta?.code || ''} onCreateSync={syncCreate}
+            elite={elite} onRefresh={refreshElite} />
+        </Suspense>
+      )}
+      {assistantsOpen && (
+        <Suspense fallback={null}>
+          <AssistantsModal open={assistantsOpen} onClose={() => setAssistantsOpen(false)} syncCode={syncMeta?.code || ''} onCreateSync={syncCreate}
             elite={elite} onRefresh={refreshElite} />
         </Suspense>
       )}

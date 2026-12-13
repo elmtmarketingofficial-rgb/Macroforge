@@ -16,3 +16,8 @@ nul
 
 # screenshots from test/browser/elite-walkthrough.mjs
 elite-screens/
+
+# local scratch scripts (never committed)
+.scratch/
+# screenshots from test/browser/connector-walkthrough.mjs
+connector-screens/

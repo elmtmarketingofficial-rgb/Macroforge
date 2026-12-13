@@ -82,7 +82,10 @@ export function createSession({ serverInfo, instructions, tools, callTool, log =
          member allowed this key to do. */
       case 'tools/list': {
         const list = typeof tools === 'function' ? await tools() : tools;
-        return ok(id, { tools: list.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })) });
+        /* annotations say whether a tool reads, adds or replaces (readOnlyHint,
+           destructiveHint, openWorldHint); clients use them to decide what to
+           confirm with the member before calling */
+        return ok(id, { tools: list.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, ...(t.annotations ? { annotations: t.annotations } : {}) })) });
       }
 
       case 'tools/call': {

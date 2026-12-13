@@ -5,18 +5,13 @@ export type LogEntry = { date: string; servings: number | string; protein: numbe
 export type WeighIn = { date: string; weight: number | string };
 export type Unit = 'lb' | 'kg';
 
-export const num = (v: any): number => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; };
-export const round = (n: number): number => Math.round(n * 10) / 10;
-export const calsFrom = (p: any, c: any, f: any): number => num(p) * 4 + num(c) * 4 + num(f) * 9;
-/** Epley estimated one-rep max */
-export const e1rm = (w: any, r: any): number => { const W = num(w), R = num(r); return W > 0 && R >= 1 ? W * (1 + R / 30) : 0; };
+/* num, round, e1rm (Epley) and the timezone-safe local dates live in
+   basics.js, plain JavaScript, so the hosted assistant connector on Vercel
+   runs the very same functions; this file re-exports them unchanged. */
+import { num, round, e1rm, localDate, todayISO, parseISO, addDays, daysBetween, calsFrom as calsFromJs } from './basics.js';
+export { num, round, e1rm, localDate, todayISO, parseISO, addDays, daysBetween };
 
-/* ---- timezone-safe local dates (never UTC parsing) ---- */
-export const localDate = (dt: Date): string => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
-export const todayISO = (): string => localDate(new Date());
-export const parseISO = (iso: string): Date => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
-export const addDays = (iso: string, n: number): string => { const dt = parseISO(iso); dt.setDate(dt.getDate() + n); return localDate(dt); };
-export const daysBetween = (a: string, b: string): number => Math.round((parseISO(b).getTime() - parseISO(a).getTime()) / 864e5);
+export const calsFrom: (p: any, c: any, f: any) => number = calsFromJs;
 export const fmtDate = (iso: string, opts?: Intl.DateTimeFormatOptions): string => { try { return parseISO(iso).toLocaleDateString(undefined, opts || { weekday: 'short', month: 'short', day: 'numeric' }); } catch { return iso; } };
 
 export const entryMacros = (list: LogEntry[]): Macros => list.reduce((a, e) => {

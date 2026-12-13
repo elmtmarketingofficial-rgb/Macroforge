@@ -1,0 +1,210 @@
+# The hosted connector: what was built, what was checked, what was not
+
+Branch `feat/hosted-connector`, from main at `4132789`, on 12 Dec 2026. Not
+deployed: nothing here has run on macroforge.club, and macroforge.club was
+never contacted while building or testing it.
+
+## What was built
+
+- **One link for members:** `https://macroforge.club/mcp`.
+  - It serves MCP over Streamable HTTP, statelessly.
+  - It accepts a bearer token from the connector's own sign-in, or an `AK-`
+    key.
+  - Routes are rewritten by `vercel.json` into the existing `api/elite.js`,
+    so there is no new function. The code is in `api/_connector.js`.
+- **Sign-in (OAuth 2.1):**
+  - protected-resource and authorization-server metadata;
+  - dynamic client registration;
+  - PKCE S256, exact redirect-URI match, `state` and `iss` passed back;
+  - codes last 120 seconds and work once;
+  - refresh tokens rotate, and a reused one ends the connection;
+  - tokens and codes are stored only as hashes.
+- **The approval page (`/connect`):**
+  - "Let <assistant> see and do:", with nine permissions, none ticked;
+  - before Approve, a sentence naming the health data that goes to which
+    company;
+  - three ways to approve: in a browser that already holds the member's
+    MacroForge, on the phone with an 8-character code, or by typing the sync
+    code (POST body only).
+  - An unknown or look-alike app is shown by its real address, with a warning.
+  - A phone code vouches for no one: the phone shows the address and the name
+    the app gave, and says it can't check who has the page open.
+- **The app:**
+  - Settings → AI assistants, open to every member.
+  - "Connect Claude or ChatGPT" shows the link, a Copy button and three steps
+    each.
+  - "Approve a connection" takes a pairing code.
+  - The `AK-` key flow is under "Other assistants (advanced)".
+  - Connected assistants are listed with where they connect through.
+  - Anything an assistant saved is marked with its name.
+- **"Plan my week" through the connector:**
+  - `macroforge_plan_week` and `macroforge_swap_meal` compute only;
+    `macroforge_save_week` writes, behind the new permission "Plan your week".
+  - The server runs the app's own planner, compiled from `src/lib/week*.ts`
+    into `src/lib/compiled/` (`npm run compile:week`).
+  - The server code is in `api/_week.js`.
+- **The Elite switch:** `ASSISTANTS_NEED_ELITE`. Unset, every member may
+  connect assistants (Ethan, 12 Dec 2026); `true` restores Elite-only.
+- **The tools:** they come only from `mcp/lib/tools.js`, with one copy of the
+  maths (`src/lib/basics.js`, `src/lib/meals.js`, `src/lib/elite.js`). The
+  stdio server in `mcp/` still works as the advanced route.
+
+## Checks run, and their results
+
+All of these ran on this laptop on 12 Dec 2026, one at a time.
+
+**Test suites**
+
+| Check | Result |
+|---|---|
+| Root tests (`npx vitest run`) | **410 of 410 pass**, 17 files. Main: 316. |
+| — of which `test/connector.test.ts` | 86 tests: sign-in, `/mcp`, rate limits, pairing, review fixes, week tools |
+| — of which `test/week-compiled.test.ts` | 6 tests: no drift, a control that an edit is caught, the same exports, the same results on 7 input cases |
+| mcp tests (`cd mcp && npx vitest run`) | **91 of 91 pass**, 7 files. Main: 82. |
+| — of which `mcp/test/connector-e2e.test.js` | 9 steps with the reference MCP SDK client (see the list below) |
+| `npx tsc --noEmit` | 10 errors, the same 10 as before the week work (main has 11). None new. |
+| `npm run build` | passes; `dist/connect.html` loads its own `connect-*.js` (13.69 kB) |
+| `node scripts/compile-week.mjs --check` | "src/lib/compiled/ matches the TypeScript." |
+| Functions under `api/` | 12, the same list as main (Vercel Hobby's cap is 12) |
+
+**The SDK end-to-end test.** The reference MCP SDK client:
+1. registers;
+2. is sent to the connect page;
+3. gets a code back with `state` and `iss`;
+4. exchanges it with PKCE;
+5. lists only the ticked tools;
+6. reads the same numbers the stdio route returns;
+7. logs a workout, which is labelled;
+8. plans, swaps and saves a week, then reads it back through
+   `macroforge_meal_plan` and `macroforge_grocery_list`;
+9. refreshes, and is refused once removed.
+
+No key, token, code or sync code appeared in any log line or URL.
+
+**The browser walk-through**
+
+- `test/browser/connector-walkthrough.mjs`: **44 of 44**.
+- It ran against Vite from this worktree (`127.0.0.1:5197`), with every
+  outside request stubbed. Screenshots are in `connector-screens/`, which git
+  ignores.
+- What it covers:
+  - Settings without Elite;
+  - no "MCP" or "OAuth" in member-facing text;
+  - Claude approved in the browser, with the disclosure shown and nothing
+    ticked to start;
+  - the nine permissions, including "Plan your week";
+  - the typed sync code, which stays out of every URL;
+  - Cancel;
+  - ChatGPT approved on the phone with a code;
+  - the connected list;
+  - removal;
+  - a look-alike app;
+  - Cancel pressed while a phone approval is in flight;
+  - the Elite-only setting.
+
+**Mutation controls.** Each fix was broken on purpose; the tests failed; the
+file was restored.
+
+| Round | Controls caught |
+|---|---|
+| Second connector review | 6 of 6 |
+| Week tools, first pass | 7 of 7 |
+| Week review fixes | 12 of 12 |
+| Week re-review fixes | 7 of 7 |
+| Late-Cancel guard in the walk-through | 1 of 1 |
+
+**Measured numbers**
+
+- **Planner timings** (this laptop, not Vercel): one week build took 24 to
+  427 ms across four answer sets; one swap took 1 to 5 ms.
+- **Shopping list size:** a week's list on four default setups (3, 4, 6 and 12
+  meals a day) was 49 to 55 rows.
+
+## Independent reviews
+
+Four adversarial reviews were run by separate agents. Every confirmed finding
+was fixed, except those listed under accepted residual risks.
+
+1. **Connector, first review:**
+   - Findings were fixed with tests.
+   - The two not caught by the first tests (a per-request claim, the client
+     budget) got tests that catch them.
+2. **Connector, second review:** 8 findings, all fixed.
+   - The phone path vouched for a brand.
+   - The registration cap could be exhausted.
+   - A stuck request after a store error.
+   - A stale write in pairing.
+   - Long-lived reuse markers.
+   - ASCII and host look-alikes.
+   - A badge matched any path on a site.
+   - A Cancel race on the page.
+3. **Week tools:** 2 high, 4 medium and 9 low findings, all fixed.
+   - Saved planner answers were ignored, then overwritten.
+   - Never-words were silently ignored.
+   - A token without a digest was accepted.
+   - Refused saves cost nothing.
+   - Tokens grew with the square of the number of swaps.
+   - Saves got around the shopping-item cap.
+   - Smaller items: the default start, chip-incompatible never values, targets
+     resolved as Elite, the plan window, the library leak, swap order, and a
+     null food crash.
+   - A further defect was found while fixing these: a non-Elite member's
+     assistant-set targets were ignored by the app but reported as in force by
+     the server. It is fixed by one rule, `actorsInForce` in `src/lib/elite.js`
+     and `inForceIdsOf` on the server.
+4. **Week re-review:** 2 confirmed and 3 low findings, fixed.
+   - "berries" was read too narrowly.
+   - A long or repeated member never-list could lose entries.
+   - A plan note named saved days outside the seven being planned.
+   - The item cap made a week's list hard to save; a new-weeks-per-day limit
+     replaced it.
+   - Smaller items: `basics` was read differently from the app, and impossible
+     dates were accepted in a token.
+
+## Not checked
+
+- **No real connection** from Claude or ChatGPT. Their clients were imitated:
+  the SDK client in tests, and stubbed callback pages in the browser.
+- **Production Vercel behaviour:**
+  - that rewrites pass the query and body exactly as `test/vercel-emulator.js`
+    assumes;
+  - that the function bundles `src/lib/compiled/` and `src/lib/*.js`, which
+    sit outside `api/`;
+  - timings and memory on Vercel.
+- **Real Upstash** under concurrent pushes. The compare-and-set was tested
+  against the repo's Redis mock only.
+- **No build gate** keeps the compiled planner in step with its TypeScript.
+  The test fails on drift, but there is no CI and `npm run build` is only
+  `vite build`. A planner change deployed without running the tests would
+  leave the server on the old planner. (Saves would then be refused, not
+  wrong, because the digest would differ.)
+- **`https://claude.com/...` callbacks:** not recognised by exact URL. Only
+  claude.ai's was verified.
+- **ChatGPT's own screens:** they say "MCP" in places. Member-facing text here
+  paraphrases them.
+- **Push notices:** an assistant's change notifies only devices with Elite on
+  (`App.jsx`, `pushWant`). Members without Elite don't get those notices. This
+  was not changed.
+
+## Accepted residual risks
+
+- **Registration cap:** it can still be exhausted from many addresses. The
+  effect is no new connections until 00:00 UTC.
+- **Per-address limits:** platforms that share outgoing addresses share these
+  limits.
+- **Pairing codes:** they can be phished, like any device code. The copy warns
+  before entry and after lookup.
+- **Pre-existing:** `GET /api/sync?code=` puts the sync code in a URL. This
+  existed before this branch.
+- **Unused registrations:** they expire after a day, so a setup abandoned for
+  longer has to be added again.
+- **Swap tokens:** a token may name any dish the planner itself can place in a
+  meal (right kind, within the never-list and kitchen, not twice a day). So a
+  hand-made token can repeat a dish across days, as the swap tool's own
+  "prefer" search can.
+- **Meal slots:** a week always uses the member's own meal slots, so without
+  "Your meal plan" an assistant still learns how many meals a day they have and
+  of which kinds (never their names).
+- **Saving:** a saved week replaces every planned meal on its seven days,
+  including a trainer's, as the app's own Save does. The permission says so,
+  and the plan's notes say how many will be replaced.

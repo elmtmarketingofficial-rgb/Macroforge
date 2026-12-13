@@ -34,6 +34,7 @@ export const AGENT_SCOPES = [
   { id: 'log_workouts', kind: 'change', label: 'Log workouts', detail: 'added to your Train tab, marked as logged by the assistant.' },
   { id: 'add_shopping', kind: 'change', label: 'Add to your shopping list', detail: 'marked with the assistant’s name.' },
   { id: 'set_targets', kind: 'change', label: 'Set targets and goals, and leave notes', detail: 'shown on your Coach tab. You can always change your own targets back.' },
+  { id: 'plan_week', kind: 'change', label: 'Plan your week', detail: 'replace planned meals for those days and add the shopping list.' },
 ];
 export const AGENT_SCOPE_IDS = AGENT_SCOPES.map((s) => s.id);
 
@@ -48,6 +49,9 @@ export function cleanScopes(input, known = SCOPE_IDS) {
    category is not drawn by the shopping list at all. */
 export const GROCERY_CATEGORIES = ['Produce', 'Protein', 'Dairy & Eggs', 'Grains', 'Pantry', 'Frozen', 'Snacks', 'Beverages', 'Other'];
 
+/** The days "Your meal plan" shows an assistant: a week back to two weeks ahead. */
+export const PLAN_DAYS = { back: 7, ahead: 13 };
+
 export const LIMITS = {
   linksPerMember: 3,
   clientsPerTrainer: 200,
@@ -55,6 +59,7 @@ export const LIMITS = {
   removedAssignmentsKept: 50, // a trainer's removals stay as records of who removed what, newest 50
   shoppingPerCall: 30,
   shoppingItemsPerDay: 60, // per link, counted per item, so many small calls can't bloat the synced copy either
+  weekSavesPerDay: 4, // new weeks an assistant may save a day ("Plan your week"); saving the same week again isn't counted
   exercises: 20,
   setsPerExercise: 20,
   chatPerDay: 40,
@@ -140,6 +145,23 @@ export const isIsoDate = (s) => {
   return Number.isFinite(dt.getTime()) && dt.toISOString().slice(0, 10) === s;
 };
 
+/** An IANA time zone name the device reported (e.g. "America/Chicago"), or
+ *  null. Kept on an assistant link so "today" in its answers is the member's
+ *  day rather than the server's. */
+export function cleanTimeZone(tz) {
+  const s = typeof tz === 'string' ? tz.trim() : '';
+  if (!s || s.length > 64 || !/^[A-Za-z0-9_+\-/]+$/.test(s)) return null;
+  try { new Intl.DateTimeFormat('en-US', { timeZone: s }); return s; } catch { return null; }
+}
+/** Today's date (YYYY-MM-DD) in that time zone; the UTC date when there is none. */
+export function todayIn(tz, now = Date.now()) {
+  const zone = cleanTimeZone(tz);
+  if (!zone) return new Date(now).toISOString().slice(0, 10);
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(now));
+  const part = (type) => (parts.find((p) => p.type === type) || { value: '' }).value;
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
 /** A workout as a trainer may send it. Returns null when nothing usable is left. */
 export function sanitizeWorkout(input) {
   if (!input || typeof input !== 'object') return null;
@@ -216,10 +238,25 @@ export function memberStamp(assignments, now = Date.now()) {
   return new Date(Math.max(now, newest + 1000)).toISOString();
 }
 
-/** Which daily targets apply. Only an Elite member with a linked trainer can
- *  ever get anything but their own; for everyone else this returns the
- *  member's own goals untouched. Between a trainer's newest targets and the
- *  member's own last edit (settings.goalsAt), the newer one wins. */
+/** The trainers and assistants whose changes count for this member (their
+ *  targets, the privacy line), from the app's copy of member.status: a trainer
+ *  only while the member's Elite is active (trainer links are Elite); an AI
+ *  assistant whenever it may act at all, which is for every member unless the
+ *  Elite switch (assistantsNeedElite) is on. The server answers the same way
+ *  (api/_elite-core.js, inForceIdsOf). */
+export function actorsInForce(elite) {
+  if (!elite || typeof elite !== 'object') return { links: [], agents: [] };
+  return {
+    links: elite.active && Array.isArray(elite.links) ? elite.links : [],
+    agents: (elite.active || !elite.assistantsNeedElite) && Array.isArray(elite.agents) ? elite.agents : [],
+  };
+}
+
+/** Which daily targets apply. Only a member with a linked trainer or assistant
+ *  in force (see actorsInForce) can ever get anything but their own; for
+ *  everyone else this returns the member's own goals untouched. Between the
+ *  newest targets one of them set and the member's own last edit
+ *  (settings.goalsAt), the newer one wins. */
 export function resolveTargets({ settings, assignments, eliteActive, linkedTrainerIds }) {
   const own = (settings && settings.goals) || { protein: '', carbs: '', fat: '' };
   if (!eliteActive || !linkedTrainerIds || !linkedTrainerIds.length) return { goals: own, source: 'member', trainer: null };
@@ -228,6 +265,37 @@ export function resolveTargets({ settings, assignments, eliteActive, linkedTrain
   if (atOf(settings && settings.goalsAt) > atOf(t.at)) return { goals: own, source: 'member', trainer: t };
   const goals = { protein: String(t.data.protein || 0), carbs: String(t.data.carbs || 0), fat: String(t.data.fat || 0) };
   return { goals, source: 'trainer', trainer: t };
+}
+
+/** What approving an assistant hands over, said before the member approves:
+ *  the kinds of data the ticked permissions send, and to whom. `client` is
+ *  the connect page's view of the app (brand, company, host, local). The same
+ *  words appear on the connect page and in the app. */
+export function shareSummary(scopes, client = {}) {
+  const have = new Set(Array.isArray(scopes) ? scopes : []);
+  const kinds = [];
+  if (have.has('see_food')) kinds.push('your daily food totals and targets');
+  if (have.has('see_weight')) kinds.push('your weigh-ins');
+  if (have.has('see_training')) kinds.push('your workouts');
+  if (have.has('see_plan')) kinds.push('your meal plan, with the foods in it');
+  if (have.has('see_groceries')) kinds.push('your shopping list and pantry');
+  const changes = [];
+  if (have.has('log_workouts')) changes.push('log workouts');
+  if (have.has('add_shopping')) changes.push('add to your shopping list');
+  if (have.has('set_targets')) changes.push('set your targets and goals, and leave notes');
+  if (have.has('plan_week')) changes.push('plan your week, replacing the planned meals for those days and adding the shopping list');
+  const join = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+  /* approved with a code on the phone, nothing proves who holds the page
+     showing it: say so, rather than name a company */
+  const to = client.viaCode ? `whoever has the page showing your code open (it says it returns to ${client.host || 'an unknown address'})`
+    : client.company ? client.company : client.local ? 'a program on this computer' : `the service at ${client.host || 'an unknown address'}`;
+  // a name is used only when the return address proves it; otherwise what it is
+  const who = client.viaCode ? 'It' : client.brand || (client.local ? 'This program' : 'This app');
+  const sees = kinds.length
+    ? `${who} will be able to read ${join(kinds)}. Each time it does, that information is sent to ${to}${client.company ? ', which handles it under its own privacy terms' : ''}.`
+    : `${who} won’t be able to read any of your data.`;
+  const does = changes.length ? ` It will be able to ${join(changes)}; each change is marked in the app as made by it.` : '';
+  return { kinds, changes, to, health: kinds.length > 0, text: `${sees}${does} Your sync code is never shared. You can remove access any time in MacroForge: Settings → AI assistants. It stops at once.` };
 }
 
 /** Plain sentences saying what each linked trainer, and each AI assistant the
@@ -252,6 +320,7 @@ export function describeAccess(links, agents) {
     if (scopes.has('log_workouts')) change.push('log workouts');
     if (scopes.has('add_shopping')) change.push('add to your shopping list');
     if (scopes.has('set_targets')) change.push('set targets, goals and notes');
+    if (scopes.has('plan_week')) change.push('plan your week');
     const parts = [see.length ? `${who} can see ${join(see)}` : `${who} can’t see any of your data`];
     if (change.length) parts.push(`can ${join(change)}`);
     return `${parts.join(', and ')}.`;
@@ -472,7 +541,7 @@ export function summarizeMember(blob, { scopes, trainerId, linkedTrainerIds, eli
 
   // assistants only: the plan and the shopping list name foods, so a member grants them separately
   if (allowed.has('see_plan')) {
-    const pFrom = addDaysIso(today, -7); const pTo = addDaysIso(today, 13);
+    const pFrom = addDaysIso(today, -PLAN_DAYS.back); const pTo = addDaysIso(today, PLAN_DAYS.ahead);
     const entries = (Array.isArray(data.plan) ? data.plan : [])
       .filter((e) => isObj(e) && typeof e.date === 'string' && e.date >= pFrom && e.date <= pTo)
       .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
@@ -487,6 +556,8 @@ export function summarizeMember(blob, { scopes, trainerId, linkedTrainerIds, eli
           date: e.date, meal: cleanText(e.meal, 24) || null, name: cleanText(e.name, 80), servings: r1(q), unit: e.unitLabel === 'g' ? 'g' : 'serving',
           protein: r1(num(e.protein) * q), carbs: r1(num(e.carbs) * q), fat: r1(num(e.fat) * q),
           ...(GROCERY_CATEGORIES.includes(e.category) ? { category: e.category } : {}),
+          // a week an assistant saved is marked as its own, as the app shows it
+          ...(isObj(e.loggedBy) && e.loggedBy.agent ? { plannedBy: cleanText(e.loggedBy.name, 60) } : {}),
         };
       }),
     };
@@ -497,7 +568,7 @@ export function summarizeMember(blob, { scopes, trainerId, linkedTrainerIds, eli
       return {
         name: cleanText(g.name, 80), category: GROCERY_CATEGORIES.includes(g.category) ? g.category : 'Other', qty: r1(q), unit: g.unitLabel === 'g' ? 'g' : 'serving',
         checked: !!g.checked, protein: r1(num(g.protein) * q), carbs: r1(num(g.carbs) * q), fat: r1(num(g.fat) * q),
-        ...(g.source === 'trainer' && isObj(g.loggedBy) ? { addedBy: cleanText(g.loggedBy.name, 60) } : {}),
+        ...(isObj(g.loggedBy) && (g.source === 'trainer' || g.loggedBy.agent) ? { addedBy: cleanText(g.loggedBy.name, 60) } : {}),
       };
     };
     out.groceries = {

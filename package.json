@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "compile:week": "node scripts/compile-week.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.115.0",

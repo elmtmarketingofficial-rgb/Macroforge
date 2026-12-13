@@ -20,7 +20,7 @@ export class AgentError extends Error {
 
 /** The member's view of what this assistant may do, kept short for the model. */
 const MESSAGES = {
-  401: ['bad-key', 'MacroForge does not recognise this assistant key. The member may have removed this assistant in the app (Settings → Elite → AI assistants); a new key is needed.'],
+  401: ['bad-key', 'MacroForge does not recognise this assistant key. The member may have removed this assistant in the app (Settings → AI assistants); a new key is needed.'],
   429: ['limit', null],
   503: ['unconfigured', 'MacroForge\'s server is not available right now.'],
 };
@@ -113,9 +113,15 @@ export function createAgentClient({ baseUrl, key, timeoutMs = 10_000, cacheTtlMs
 
     /** A change the member allowed: agent.logWorkout, agent.addShopping, agent.assign … */
     async write(action, payload) {
-      const body = await post({ ...payload, action: `agent.${action}` });
+      const body = await post({ ...payload, ...(todayOf() ? { today: todayOf() } : {}), action: `agent.${action}` });
       cache = null; // the next read shows the change
       return body;
+    },
+
+    /** A computation on the member's data that changes nothing (agent.planWeek,
+     *  agent.swapMeal): the summary in memory stays valid. */
+    async ask(action, payload) {
+      return post({ ...payload, ...(todayOf() ? { today: todayOf() } : {}), action: `agent.${action}` });
     },
 
     /** Drop the in-memory summary. Nothing else holds it. */

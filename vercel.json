@@ -2,6 +2,7 @@
   "rewrites": [
     { "source": "/join", "destination": "/landing.html" },
     { "source": "/connect", "destination": "/connect.html" },
+    { "source": "/privacy", "destination": "/privacy.html" },
     { "source": "/mcp", "destination": "/api/elite?route=mcp" },
     { "source": "/oauth/register", "destination": "/api/elite?route=register" },
     { "source": "/oauth/authorize", "destination": "/api/elite?route=authorize" },

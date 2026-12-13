@@ -5,7 +5,7 @@ import {
   CalendarDays, BarChart3, Settings, Download, Upload, Copy, Trophy,
   Pause, Play, RotateCcw, Search, BookOpen, Utensils, Scale, Zap, Star,
   ChefHat, CalendarRange, Sparkles, ClipboardList, History, ArrowRight,
-  Globe, BadgeCheck, WifiOff, ScanLine, Bell, GlassWater, Package, RefreshCw, MessageSquare, Camera, Crown, Users, Bot
+  Globe, BadgeCheck, WifiOff, ScanLine, Bell, GlassWater, Package, RefreshCw, MessageSquare, Camera, Crown, Users, Bot, ShieldCheck
 } from 'lucide-react';
 import {
   num, round, calsFrom, e1rm, todayISO, parseISO, addDays, daysBetween, fmtDate,
@@ -2545,6 +2545,7 @@ function SettingsModal({ open, onClose, onManageLibrary, onManageRecipes, onMana
         {onTrainer && <Row icon={<Users size={18} />} label="I'm a personal trainer" sub={trainerSub} onClick={onTrainer} right={<ChevronRight size={16} style={{ color: T.faint }} />} />}
         {onGetUpdates && <Row icon={<Bell size={18} />} label="Updates & photo scans" sub="Add your email for beta news and 30 photo scans a day" onClick={onGetUpdates} right={<ChevronRight size={16} style={{ color: T.faint }} />} />}
         <Row icon={<MessageSquare size={18} />} label="Send feedback" sub="Bugs, walls, wishes — straight to the builder" onClick={onSendFeedback} right={<ChevronRight size={16} style={{ color: T.faint }} />} />
+        <Row icon={<ShieldCheck size={18} />} label="Privacy policy" sub="What is kept, where it goes, and how to delete it" onClick={() => { try { window.open('/privacy', '_blank', 'noopener'); } catch {} }} right={<ChevronRight size={16} style={{ color: T.faint }} />} />
         {hasAdmin && <Row icon={<ScanLine size={18} />} label="Unknown-food reports" sub="Developer — barcodes the app had no knowledge of" onClick={onViewReports} right={<ChevronRight size={16} style={{ color: T.faint }} />} />}
         {hasAdmin && onEliteAdmin && <Row icon={<Crown size={18} />} label="Elite admin" sub="Developer — Elite codes and trainers" onClick={onEliteAdmin} right={<ChevronRight size={16} style={{ color: T.faint }} />} />}
         {onAddStarterPack && <Row icon={<Sparkles size={18} />} label="Add the starter pack" sub={`${STARTER_FOODS.length} whole foods + ${STARTER_RECIPES.length} meals — skips anything you already have`} onClick={onAddStarterPack} />}

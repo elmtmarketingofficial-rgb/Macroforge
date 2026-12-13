@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="theme-color" content="#0c0c0e" />
+<meta name="description" content="How MacroForge handles your data: what it collects, why, who receives it, how long it is kept, and what you control." />
+<title>Privacy Policy · MacroForge</title>
+<style>
+  :root {
+    --bg: #0c0c0e; --panel: #141418; --panel2: #1b1b21;
+    --border: #27272f; --text: #f3f3f1; --body: #c9c9cf; --muted: #8c8c96; --faint: #5b5b65;
+    --lime: #cbff3a; --lime-dim: rgba(203,255,58,0.10); --check: #ffc24b;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    background: radial-gradient(130% 40% at 50% -5%, var(--lime-dim), transparent 60%), var(--bg);
+    color: var(--body);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 16px; line-height: 1.65;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 0 20px 64px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 24px 0 8px; }
+  .brand { display: flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; }
+  .mark { width: 34px; height: 34px; border-radius: 10px; background: var(--lime); display: flex; align-items: center; justify-content: center; }
+  .brand b { font-size: 18px; font-weight: 800; letter-spacing: 1.5px; }
+  .back { color: var(--lime); font-weight: 700; font-size: 14px; text-decoration: none; white-space: nowrap; }
+  h1 { color: var(--text); font-size: 34px; line-height: 1.1; font-weight: 800; letter-spacing: -0.5px; margin: 28px 0 8px; }
+  .date { color: var(--muted); font-size: 14px; margin-bottom: 20px; }
+  h2 { color: var(--text); font-size: 21px; line-height: 1.25; font-weight: 800; margin: 40px 0 12px; padding-top: 14px; border-top: 1px solid var(--border); }
+  h2 .n { color: var(--lime); margin-right: 6px; }
+  h3 { color: var(--text); font-size: 17px; font-weight: 700; margin: 26px 0 8px; }
+  p { margin: 0 0 12px; }
+  ul { margin: 0 0 14px 20px; }
+  li { margin: 0 0 6px; }
+  strong { color: var(--text); }
+  a { color: var(--lime); }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; color: var(--text); background: var(--panel2); padding: 1px 5px; border-radius: 5px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; margin: 0 0 14px; }
+  .card.lime { border-color: rgba(203,255,58,0.35); background: linear-gradient(135deg, var(--lime-dim), var(--panel)); }
+  .card ul { margin-bottom: 0; }
+  .facts { display: grid; grid-template-columns: 1fr; gap: 0; margin: 4px 0 14px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .facts div { padding: 10px 14px; background: var(--panel); border-top: 1px solid var(--border); }
+  .facts div:first-child { border-top: 0; }
+  .facts dt { color: var(--muted); font-size: 12px; letter-spacing: 1px; text-transform: uppercase; font-weight: 700; }
+  .facts dd { margin: 2px 0 0; }
+  .toc { columns: 2; column-gap: 24px; margin: 0; padding: 0; list-style: none; font-size: 15px; }
+  .toc li { break-inside: avoid; margin-bottom: 4px; }
+  .toc a { color: var(--body); text-decoration: none; }
+  .toc a:hover { color: var(--lime); }
+  .tablewrap { overflow-x: auto; margin: 0 0 14px; border: 1px solid var(--border); border-radius: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14.5px; min-width: 520px; }
+  th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-top: 1px solid var(--border); }
+  thead th { border-top: 0; background: var(--panel2); color: var(--text); font-size: 12.5px; letter-spacing: 0.6px; text-transform: uppercase; }
+  tbody tr { background: var(--panel); }
+  td:first-child { color: var(--text); font-weight: 600; }
+  .check { color: var(--check); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.86em; background: rgba(255,194,75,0.10); border: 1px dashed rgba(255,194,75,0.5); border-radius: 6px; padding: 1px 6px; }
+  footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--border); color: var(--faint); font-size: 13px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+  @media (max-width: 560px) {
+    h1 { font-size: 28px; }
+    .toc { columns: 1; }
+    body { font-size: 15.5px; }
+    /* tables stack into cards on a phone: no sideways scrolling */
+    .tablewrap { overflow: visible; }
+    table { min-width: 0; }
+    table, tbody, tr, td { display: block; width: 100%; }
+    thead { display: none; }
+    tbody tr { border-top: 1px solid var(--border); padding: 10px 14px; }
+    tbody tr:first-child { border-top: 0; }
+    td { border-top: 0; padding: 2px 0; }
+    td:first-child { padding-bottom: 4px; }
+    .recip td:nth-child(3) { color: var(--muted); font-size: 14px; }
+    .recip td:nth-child(3)::before { content: "When: "; font-weight: 700; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <a class="brand" href="https://macroforge.club">
+    <span class="mark"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0c0c0e" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg></span>
+    <b>MACROFORGE</b>
+  </a>
+  <a class="back" href="https://macroforge.club">Open MacroForge &rarr;</a>
+</header>
+
+<h1>Privacy Policy</h1>
+<div class="date">Effective 13 December 2026</div>
+
+<p>MacroForge (<a href="https://macroforge.club">macroforge.club</a>) is a nutrition, meal-planning and training web app. It is run by Ethan Leard-Means, an individual. In this policy, “we” and “us” mean Ethan Leard-Means.</p>
+<p>This page explains what data MacroForge collects, why, who receives it, how long it is kept, and what you can do about it. Questions go to <a href="mailto:ethan@macroforge.club">ethan@macroforge.club</a>.</p>
+
+<div class="card lime">
+  <strong>The short version</strong>
+  <ul>
+    <li>There is no account and no password. Most of your data stays on your device.</li>
+    <li>Data reaches our servers only when you use a feature that needs it: device sync, reminders, email updates, feedback, photo scans, the coach chat, or a trainer or AI-assistant connection.</li>
+    <li>We don’t sell your data, show ads, or use advertising trackers.</li>
+    <li>You can export your data, delete it, and disconnect trainers and assistants from inside the app.</li>
+  </ul>
+</div>
+
+<ul class="toc">
+  <li><a href="#device">1. Data that stays on your device</a></li>
+  <li><a href="#features">2. Data that leaves your device</a></li>
+  <li><a href="#assistants">3. AI assistant connections</a></li>
+  <li><a href="#trainers">4. Trainer links (Elite)</a></li>
+  <li><a href="#health">5. Health information</a></li>
+  <li><a href="#recipients">6. Who receives data</a></li>
+  <li><a href="#retention">7. How long we keep it</a></li>
+  <li><a href="#controls">8. Your controls</a></li>
+  <li><a href="#sell">9. We don’t sell your data</a></li>
+  <li><a href="#children">10. Children</a></li>
+  <li><a href="#security">11. Security</a></li>
+  <li><a href="#changes">12. Changes and contact</a></li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="device"><span class="n">1.</span>Data that stays on your device</h2>
+<p>MacroForge saves what you enter in your browser’s storage on your phone or computer. That includes:</p>
+<ul>
+  <li>your settings and the profile you give during setup: sex, age, height, weight and activity level, used to work out your targets</li>
+  <li>your targets, food library, recipes, food log, water, meal plan, shopping list and pantry</li>
+  <li>your workouts, routines and weigh-ins</li>
+  <li>the Elite coach chat (the last 100 messages), and a trainer account’s private key if you make one</li>
+</ul>
+<p>Nothing on this list leaves your device unless you turn on one of the features in sections 2 to 4.</p>
+
+<!-- ============================================================ -->
+<h2 id="features"><span class="n">2.</span>Data that leaves your device</h2>
+
+<h3>Device sync (optional)</h3>
+<p>When you create a sync code, a copy of your MacroForge data is stored on our server so your phone and computer can share it. The copy holds everything listed in section 1 except the coach chat and any trainer key. It also holds targets, goals and notes a trainer or assistant set for you.</p>
+<ul>
+  <li>The copy is filed under a one-way hash of your sync code. It is not filed under your name or email, and nothing links it to an email you gave us.</li>
+  <li>Your sync code is the only key to the copy. Anyone who has the code can read and change your data, so keep it private.</li>
+  <li><strong>Kept:</strong> until you delete it. Nothing deletes it automatically.</li>
+  <li><strong>Delete it:</strong> Settings → Device sync → Delete synced copy. This also ends Elite on that code and removes every trainer and AI-assistant link. It doesn’t touch the data already on your devices.</li>
+</ul>
+
+<h3>Email updates and photo-scan invites (optional)</h3>
+<p>You can add your email on <a href="https://macroforge.club/join">macroforge.club/join</a> or in Settings → Updates &amp; photo scans. We store your email, the device type you picked (iPhone, Android or Desktop, or “in-app”), when you signed up, when we last sent your invite, and your Afterload choice (below).</p>
+<ul>
+  <li><strong>Why:</strong> to send beta updates about MacroForge, and an invite email with a personal key. The key raises your photo scans from 3 a day to 30.</li>
+  <li>Emails are sent through Resend. Replies reach our mailbox, which is hosted by Zoho Mail.</li>
+  <li><strong>Kept:</strong> until you ask us to delete it.</li>
+  <li><strong>Stop emails or delete your signup:</strong> every email we send has an unsubscribe link that removes your signup in one tap. You can also email us and we’ll remove you.</li>
+</ul>
+
+<h3>Afterload emails (only if you tick the box)</h3>
+<p>Afterload is a separate shop. Under the email field is an unticked box: “Also tell me about Afterload — member deals on real food and gear.” If you tick it, we may email you about Afterload’s member deals on food and gear. If you don’t, you get no Afterload email. Beta updates are separate either way.</p>
+<ul>
+  <li>We record that you ticked it and when. Signing up again can add this consent, but it never removes it.</li>
+  <li>To withdraw it, email us.</li>
+  <li>We send these emails ourselves, through Resend. We don’t hand the list to the shop’s own systems.</li>
+</ul>
+
+<h3>Feedback</h3>
+<p>Settings → Send feedback sends us your message, plus your email if you add one for a reply, with the time. We keep the newest 500 messages, and older ones drop off. There is no time limit, so to delete yours sooner, email us.</p>
+
+<h3>Reminders (optional)</h3>
+<p>If you turn on reminders, your browser creates a push subscription with its own push service (for example Google for Chrome, Apple for Safari, Mozilla for Firefox). We store that subscription with your meal names and times, your shopping day and time, and your time-zone offset, so reminders can arrive while the app is closed.</p>
+<ul>
+  <li>If you have Elite, device sync and a linked trainer or assistant, we also store the hash of your sync code with the subscription. That way a “Your trainer added…” notice can reach you. These notices never show a name, a food, a number or a note.</li>
+  <li><strong>Kept:</strong> until you turn reminders off (Settings → Meals &amp; reminders) or your browser cancels the subscription.</li>
+</ul>
+
+<h3>Photo scans (AI)</h3>
+<p>When you photograph a meal or a store item, the app first shrinks the photo on your device to a JPEG no wider than 1,280 pixels. The re-encoded copy carries no camera metadata, such as location. The app sends it to our server, which passes it to <strong>Anthropic</strong>’s Claude model to estimate the food and its macros.</p>
+<ul>
+  <li>We don’t store the photo. Anthropic handles it under its commercial terms, which say it deletes API inputs and outputs within 30 days, except where it needs them to enforce its usage policies or the law requires otherwise.</li>
+  <li>To count your daily allowance, we keep a counter for 2 days. It is keyed by a hash of your invite key, or, if you have no key, by a hash of your IP address that changes every day. We don’t store the address itself.</li>
+</ul>
+
+<h3>Food search and barcode scanning</h3>
+<p>Food searches and barcode lookups go straight from your browser to <strong>Open Food Facts</strong>, a free public food database.</p>
+<ul>
+  <li>It receives what you type once you’ve typed 3 characters, including while you type a shopping-list item, or the barcode number. Like any website, it also sees your IP address and browser details. Its own privacy policy applies.</li>
+  <li>The camera is used on your device to read the barcode. Only the number is sent.</li>
+  <li>If a barcode isn’t in the database, the app sends us the number so we can add the product. Nothing that identifies you goes with it.</li>
+</ul>
+
+<h3>Elite coach chat</h3>
+<p>The coach chat is part of Elite. Each time you send a message, it goes to our server together with:</p>
+<ul>
+  <li>up to the last 12 messages of the conversation</li>
+  <li>a summary of your data: your targets and who set them, your goal setting, your daily protein, carbs, fat and calories for the last 7 days (totals, not the foods), your weigh-in trend over the last 28 days, up to 6 workouts from the last 14 days, and goals or notes your trainer or assistant left</li>
+</ul>
+<p>Our server sends that to <strong>Anthropic</strong> to write the reply. We don’t store the conversation; it stays on your device. We keep a count of messages for 2 days to enforce the daily limit. Anthropic deletes API messages within 30 days, with the same exceptions as for photos.</p>
+
+<h3>Elite status</h3>
+<p>Elite is switched on with a one-time code. We store your Elite status (start date, end date, whether it’s paused) under the hash of your sync code, plus a record that the code was used. Deleting your synced copy deletes your Elite status. The record that a code was used stays, but it then points to nothing.</p>
+
+<h3>Usage measurement</h3>
+<ul>
+  <li><strong>Our own counts.</strong> When you open the signup page, sign up, open the app (after your first tap or keypress), install it, log your first food, plan your first week or scan your first barcode, the app sends us three things: the event name, where you first came from (a campaign tag or the referring site’s name), and a random ID made on your device. We store daily counts only. The ID is hashed into a counting structure that can’t be turned back into the ID. Counts are deleted after 90 days. No cookies are used.</li>
+  <li><strong>Vercel Web Analytics.</strong> The app also uses Vercel Web Analytics, which counts page views without cookies. It records the page address, the referring site, some query parameters, approximate location from your IP address, and your operating system, browser and device type. Vercel says it discards its visitor hash after 24 hours, and on our plan it keeps this analytics data for one month.</li>
+</ul>
+
+<h3>Hosting, storage and fonts</h3>
+<ul>
+  <li>MacroForge runs on <strong>Vercel</strong>. Like any web host, Vercel handles your IP address and request details to deliver the app, and it keeps request logs that we can see for one hour on our plan. Vercel’s own handling is covered by its privacy policy.</li>
+  <li>Data on our server is stored with <strong>Upstash</strong> (a Redis database).</li>
+  <li>To stop abuse, we keep short-lived counters: a hashed form of your network address when a trainer account is made, when an assistant connects, and for photo scans made without an invite key. We don’t store the address itself. These counters expire after 2 days.</li>
+</ul>
+
+<h3>Our own access</h3>
+<p>Only Ethan Leard-Means has admin access. The admin tools show email signups, feedback, unknown-barcode reports, usage counts, Elite codes and trainer accounts. They don’t show anyone’s synced copy.</p>
+
+<!-- ============================================================ -->
+<h2 id="assistants"><span class="n">3.</span>AI assistant connections</h2>
+<p>You can connect an AI assistant to MacroForge, such as ChatGPT, Claude or another assistant. It’s free for every member. It needs device sync turned on, because the assistant reads your synced copy.</p>
+
+<h3>You choose what it can see and change</h3>
+<p>Nothing is ticked until you tick it.</p>
+<div class="tablewrap"><table>
+  <thead><tr><th>You can allow</th><th>What it gets</th></tr></thead>
+  <tbody>
+    <tr><td>Daily food totals and targets</td><td>Protein, carbs, fat and calories per day, and how often you hit your targets. Not the foods you log. If weigh-ins are allowed too, it also gets the app’s estimate of your maintenance calories.</td></tr>
+    <tr><td>Weigh-ins</td><td>The last 30 days and the smoothed trend.</td></tr>
+    <tr><td>Workouts</td><td>Exercises, sets, weights and reps.</td></tr>
+    <tr><td>Meal plan</td><td>Meals planned from a week ago to two weeks ahead, with the foods in them.</td></tr>
+    <tr><td>Shopping list and pantry</td><td>Every item on them, by name.</td></tr>
+    <tr><td>Log workouts</td><td>Adds sessions to your Train tab.</td></tr>
+    <tr><td>Add to your shopping list</td><td>Adds items to your list.</td></tr>
+    <tr><td>Set targets and goals, and leave notes</td><td>Shown on your Coach tab. You can always change your own targets back.</td></tr>
+    <tr><td>Plan your week</td><td>Saves a week the assistant planned with you: it replaces the meals planned for those days and adds that week’s shopping list.</td></tr>
+  </tbody>
+</table></div>
+<p>Anything an assistant adds is labelled “&lt;its name&gt; (AI assistant)”. It can only edit or remove things it added itself. It never gets your sync code.</p>
+
+<h3>Where the data goes</h3>
+<p>Whatever you allow is sent to the company that runs the assistant: for example OpenAI for ChatGPT, or Anthropic for Claude. That company handles it under its own privacy policy, not this one.</p>
+
+<h3>What we store</h3>
+<ul>
+  <li>The name you give the assistant, what you allowed, when you connected it, and your time zone (so “today” means your day).</li>
+  <li>If you connected from inside the assistant: the name and return address the assistant’s app registered with us, and its sign-in tokens, stored only as one-way hashes. Access tokens last 1 hour. Refresh tokens last 60 days and are replaced each time they’re used.</li>
+  <li>If you made a key in the app instead: only a one-way hash of the key.</li>
+</ul>
+
+<h3>Removing an assistant</h3>
+<ul>
+  <li>Remove it any time in Settings. Its access stops at once, and its tokens are deleted.</li>
+  <li>What it added stays in your data, labelled with its name. Targets it set stop applying, and yours are back in force.</li>
+  <li>Deleting your synced copy removes every assistant.</li>
+  <li>You can connect up to 3 assistants. Each can read your data up to 500 times a day, make up to 60 changes a day, and save up to 4 new planned weeks a day.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="trainers"><span class="n">4.</span>Trainer links (Elite)</h2>
+<p>With Elite, you can link a personal trainer by their trainer code. You give them a name to know you by and tick what they may see and do. A trainer sees only what you tick:</p>
+<ul>
+  <li><strong>Daily food totals and targets:</strong> protein, carbs, fat and calories per day for the last 14 days, and how often you hit your targets. Not the foods themselves.</li>
+  <li><strong>Weigh-ins:</strong> the last 30 days and the smoothed trend.</li>
+  <li><strong>Workouts:</strong> the last 14 days, with exercises, sets, weights and reps.</li>
+</ul>
+<p>If you allow it, a trainer can also log workouts, add to your shopping list, and set targets, goals and notes. Each one shows their name and the date. They can only edit or remove what they added, and on your shopping list they see only their own items.</p>
+<p>A trainer never gets your sync code, and never sees your food log, meal plan or the rest of your shopping list. If another trainer set your targets, they see only “another trainer”, not who.</p>
+<ul>
+  <li>If your Elite lapses or is paused, trainer access pauses too. Nothing is deleted.</li>
+  <li>Remove a trainer any time in Settings → Elite. A trainer can also remove you. What they added stays in your data.</li>
+  <li><strong>For trainers:</strong> we store the name you choose, your public trainer code, a one-way hash of your private key, and the date you made the account. Delete it in Settings → I’m a personal trainer → Delete trainer account. That removes you from every client.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="health"><span class="n">5.</span>Health information</h2>
+<p>Your food log, weigh-ins, body measurements and training data are health-related information. We treat them that way.</p>
+<ul>
+  <li><strong>On your device:</strong> all of it.</li>
+  <li><strong>On our server:</strong> only if you turn on device sync, which stores a full copy (section 2). Reminders store your meal names and times, not what you eat.</li>
+  <li><strong>Passed through, not stored by us:</strong> food photos for photo scans, and the data summary sent with each coach-chat message. Both go to Anthropic.</li>
+  <li><strong>Shared only as described here:</strong> with Anthropic for photo scans and the coach chat, and with the trainers and AI assistants you choose, limited to what you tick.</li>
+  <li>Never sold, and never used for advertising.</li>
+  <li><strong>Delete it:</strong> delete your synced copy (Settings → Device sync), then clear each device (Settings → Clear this device).</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="recipients"><span class="n">6.</span>Who receives data</h2>
+<div class="tablewrap"><table class="recip">
+  <thead><tr><th>Recipient</th><th>What</th><th>When</th></tr></thead>
+  <tbody>
+    <tr><td>Vercel</td><td>Requests to the app and server; page views for Web Analytics</td><td>Whenever you use MacroForge</td></tr>
+    <tr><td>Upstash</td><td>Everything we store on our server</td><td>When a feature stores data</td></tr>
+    <tr><td>Resend</td><td>Your email address and our emails to you</td><td>Email updates, invites, Afterload emails</td></tr>
+    <tr><td>Zoho Mail</td><td>Emails you send us</td><td>When you reply or write to us</td></tr>
+    <tr><td>Anthropic</td><td>Food photos; coach-chat messages with a data summary</td><td>Photo scans; Elite coach chat</td></tr>
+    <tr><td>Open Food Facts</td><td>Search text and barcode numbers, with your IP address</td><td>Food search and scanning</td></tr>
+    <tr><td>Your browser’s push service</td><td>Encrypted reminder notices</td><td>If reminders are on</td></tr>
+    <tr><td>Your trainer</td><td>What you tick</td><td>If you link one (Elite)</td></tr>
+    <tr><td>Your AI assistant’s company (e.g. OpenAI, Anthropic)</td><td>What you tick</td><td>If you connect one</td></tr>
+  </tbody>
+</table></div>
+<p>We would also disclose data if the law required it.</p>
+
+<!-- ============================================================ -->
+<h2 id="retention"><span class="n">7.</span>How long we keep it</h2>
+<div class="tablewrap"><table>
+  <thead><tr><th>Data</th><th>Kept</th></tr></thead>
+  <tbody>
+    <tr><td>Data on your device</td><td>Until you clear it or remove the app</td></tr>
+    <tr><td>Synced copy</td><td>Until you delete it</td></tr>
+    <tr><td>Elite status, trainer and assistant links</td><td>Until removed, or until you delete your synced copy</td></tr>
+    <tr><td>Assistant sign-in tokens</td><td>Access 1 hour; refresh 60 days (replaced on use); deleted when the assistant is removed</td></tr>
+    <tr><td>Reminder subscription and meal times</td><td>Until you turn reminders off or your browser cancels it</td></tr>
+    <tr><td>Email signup, invite key, Afterload choice</td><td>Until you ask us to delete it</td></tr>
+    <tr><td>Feedback</td><td>Newest 500 messages; no time limit</td></tr>
+    <tr><td>Unknown-barcode reports</td><td>Indefinitely (not linked to you)</td></tr>
+    <tr><td>Our usage counts</td><td>90 days</td></tr>
+    <tr><td>Abuse and allowance counters (hashed network addresses)</td><td>2 days</td></tr>
+    <tr><td>Photos and coach-chat messages</td><td>Not stored by us; Anthropic deletes them within 30 days (its exceptions apply)</td></tr>
+    <tr><td>Vercel logs and Web Analytics</td><td>Request logs: 1 hour. Web Analytics: 1 month.</td></tr>
+    <tr><td>Trainer account</td><td>Until the trainer deletes it</td></tr>
+  </tbody>
+</table></div>
+
+<!-- ============================================================ -->
+<h2 id="controls"><span class="n">8.</span>Your controls</h2>
+<ul>
+  <li><strong>Get a copy:</strong> Settings → Export all data (JSON).</li>
+  <li><strong>Delete the server copy:</strong> Settings → Device sync → Delete synced copy. This also ends Elite on that code and removes every trainer and assistant link.</li>
+  <li><strong>Stop syncing one device:</strong> Settings → Device sync → Unlink this device.</li>
+  <li><strong>Delete what’s on a device:</strong> Settings → Clear this device, or clear the site’s data in your browser. Clear this device first disconnects the device from sync, so only this device is cleared: the synced copy and your other devices keep everything. To remove everything, delete the synced copy first (Settings → Device sync), then clear each device.</li>
+  <li><strong>Remove a trainer or assistant:</strong> in Settings. Access stops at once.</li>
+  <li><strong>Stop reminders:</strong> Settings → Meals &amp; reminders.</li>
+  <li><strong>Email signup, feedback, Afterload consent:</strong> email us to see, correct or delete them, or to withdraw consent. The unsubscribe link in any of our emails also deletes your signup and withdraws Afterload consent in one tap.</li>
+</ul>
+<p>There are no accounts, so we can find an email signup by its address, but we can’t find your synced copy without your sync code. Use the in-app button to delete it. We answer requests within 30 days.</p>
+
+<!-- ============================================================ -->
+<h2 id="sell"><span class="n">9.</span>We don’t sell your data</h2>
+<p>We don’t sell or rent personal data, and we don’t share it for advertising. MacroForge has no ads and no advertising trackers.</p>
+
+<!-- ============================================================ -->
+<h2 id="children"><span class="n">10.</span>Children</h2>
+<p>MacroForge is for people aged 13 and over. It isn’t directed at children under 13, and we don’t knowingly collect their personal data. If you think a child under 13 has sent us data, email us and we’ll delete it.</p>
+
+<!-- ============================================================ -->
+<h2 id="security"><span class="n">11.</span>Security</h2>
+<ul>
+  <li>All connections to MacroForge use HTTPS.</li>
+  <li>We hold no passwords. In our database, sync codes, trainer keys, assistant keys and sign-in tokens are stored only as one-way hashes.</li>
+  <li>The synced copy isn’t end-to-end encrypted. Your sync code is its key: keep it private, and delete the synced copy if you think someone else has the code.</li>
+  <li>Our server runs in the United States (Vercel’s Washington, D.C. region). Our database provider, Upstash, and some of the services in section 6 may handle data in other countries.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="changes"><span class="n">12.</span>Changes and contact</h2>
+<p>If we change this policy, we’ll update the date at the top. For a material change, we’ll also tell you in the app and, if you gave us your email, by email before it takes effect.</p>
+<div class="facts">
+  <div><dt>Responsible for MacroForge</dt><dd>Ethan Leard-Means</dd></div>
+  <div><dt>Email</dt><dd><a href="mailto:ethan@macroforge.club">ethan@macroforge.club</a></dd></div>
+  <div><dt>App</dt><dd><a href="https://macroforge.club">macroforge.club</a></dd></div>
+</div>
+
+<footer>
+  <div>© 2026 MacroForge</div>
+  <div><a href="https://macroforge.club">Back to MacroForge</a></div>
+</footer>
+
+</div>
+</body>
+</html>

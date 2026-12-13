@@ -169,6 +169,9 @@ function Disclosure({ scopes, client }) {
         {s.health ? `Health information leaves MacroForge: it goes to ${s.to}` : 'What approving shares'}
       </div>
       <p className="text-sm" style={{ color: C.muted, lineHeight: 1.55 }}>{s.text}</p>
+      <p className="text-xs" style={{ color: C.muted, marginTop: 6 }}>
+        <a href="/privacy" target="_blank" rel="noopener noreferrer" style={{ color: C.text, textDecoration: 'underline' }}>MacroForge’s privacy policy</a>
+      </p>
     </div>
   );
 }

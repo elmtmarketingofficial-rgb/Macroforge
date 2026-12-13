@@ -106,6 +106,7 @@ const META: Meta[] = [
 
   /* ---- produce (raw weights; yields from ERS 2023 unless marked) ---- */
   { name: 'Broccoli', category: 'Produce', aisle: 'produce', basis: 'raw',
+    // one bunch: 608 g raw (SR Legacy 170379 portion "1 bunch"), bought with its stalk
     buy: { yield: 0.78, yieldSource: 'ERS 2023, broccoli heads', pack: 608 / 0.78, packName: ['bunch', 'bunches'] } },
   { name: 'Spinach', category: 'Produce', aisle: 'produce', basis: 'raw',
     buy: { yield: 1, yieldSource: 'ERS 2023, spinach eaten raw', pack: 142, packName: ['5 oz bag', '5 oz bags'] } },
@@ -177,8 +178,8 @@ const META: Meta[] = [
     buy: { yield: 0.68, yieldSource: 'estimate', pack: 58 / 0.68, packName: ['lemon', 'lemons'] } },
   { name: 'Lime', category: 'Produce', aisle: 'produce', basis: 'raw', fdc: 168155,
     macros: { protein: 0.7, carbs: 10.54, fat: 0.2, fiber: 2.8, sugar: 1.69 },
-    // one lime: 67 g (SR Legacy 168155)
-    buy: { yield: 1, yieldSource: 'SR Legacy 168155 is the whole fruit', pack: 67, packName: ['lime', 'limes'] } },
+    // one lime: 67 g edible portion (SR Legacy 168155, "1 fruit (2\" dia)"); recipes use that weight, the peel is not counted
+    buy: { yield: 1, yieldSource: 'SR Legacy 168155 portion, edible part of 1 fruit', pack: 67, packName: ['lime', 'limes'] } },
 
   /* ---- bakery ---- */
   { name: 'Corn tortilla', category: 'Grains', aisle: 'bakery', basis: 'as sold', fdc: 175036, each: 24,

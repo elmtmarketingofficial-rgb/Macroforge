@@ -55,6 +55,7 @@ export const PRICE_ROWS: PriceRow[] = [
   bls('Banana', 0.645, 'APU0000711211', 'Bananas, per lb. (453.6 gm)', LB),
   bls('Lemon', 2.138, 'APU0000711412', 'Lemons, per lb. (453.6 gm)', LB),
   bls('Strawberries', 3.526, 'APU0000711415', 'Strawberries, dry pint, per 12 oz. (340.2 gm)', 340.2),
+  bls('Butter', 3.727, 'APU0000FS1101', 'Butter, stick, per lb. (453.6 gm)', LB),
 
   /* USDA ERS, 2023 average retail price per pound */
   ers('Broccoli', 3.023555459, 'Broccoli heads, fresh'),
@@ -80,7 +81,8 @@ export const PRICE_ROWS: PriceRow[] = [
   ers('Frozen berries', 4.448419152, 'Berries, mixed, frozen'),
   ers('Frozen peas', 2.191018173, 'Green peas, frozen'),
 
-  /* Estimates: no BLS or ERS average for these */
+  /* Estimates: no matching BLS or ERS average found for these (peanut butter
+     APU0000716141 and canned tuna APU0000707111 exist but publish no 2026 data) */
   est('Chicken thigh', 3.49, LB, 'per lb, boneless skinless'),
   est('Ground turkey', 5.49, LB, 'per lb, 93% lean'),
   est('Salmon', 10.99, LB, 'per lb, farmed fillet'),
@@ -91,7 +93,6 @@ export const PRICE_ROWS: PriceRow[] = [
   est('Greek yogurt (nonfat)', 5.79, 907, 'per 32 oz tub'),
   est('Cottage cheese', 3.49, LB, 'per 16 oz tub'),
   est('Mozzarella', 3.49, LB / 2, 'per 8 oz block'),
-  est('Butter', 4.99, LB, 'per lb'),
   est('Garlic', 0.6, 35, 'per head'),
   est('Ginger', 4.99, LB, 'per lb'),
   est('Lime', 0.45, 67, 'each'),

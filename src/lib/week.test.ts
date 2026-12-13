@@ -123,7 +123,7 @@ describe('week data', () => {
       if (r.items.some(([n]) => n === 'Ground beef 90/10')) expect(text(r), r.id).toMatch(/160°F/);
       if (r.items.some(([n]) => n === 'Sirloin steak' || n === 'Pork chop')) {
         expect(text(r), r.id).toMatch(/145°F/);
-        if (r.id !== 'beef-broccoli-bowl') expect(text(r), r.id).toMatch(/rest it 3 minutes|rest 3 minutes/i);
+        expect(text(r), r.id).toMatch(/rest it 3 minutes|rest 3 minutes|let it rest 3 minutes/i);
       }
       if (r.items.some(([n]) => n === 'Salmon' || n === 'Tilapia')) expect(text(r), r.id).toMatch(/145°F/);
       if (r.items.some(([n]) => n === 'Shrimp')) expect(text(r), r.id).toMatch(/opaque/);
@@ -404,6 +404,13 @@ describe('swapMeal', () => {
     expect(seen.length).toBeGreaterThan(4);
   });
 
+  it('a swap keeps the money weight the week was built with', () => {
+    const w = buildWeek(base({ budget: 60 }));
+    const s = swapMeal(w, 1)!;
+    expect(s.costWeight).toBe(w.costWeight);
+    expect(w.costWeight).toBeGreaterThanOrEqual(1);
+  });
+
   it('respects the never list and kitchen when swapping', () => {
     const w = buildWeek(base({ never: ['fish', 'shellfish'], kitchen: ['stovetop'] }));
     for (let i = 0; i < 8; i++) {
@@ -483,6 +490,7 @@ describe('saving the week', () => {
       const f = foodNamed(r.name)!;
       expect(r.unitLabel).toBe(f.unit === 'g100' ? 'g' : null);
       expect(r.protein).toBeCloseTo(f.unit === 'g100' ? f.protein / 100 : f.protein, 6);
+      expect(!!(r as any).staple).toBe(!!f.buy.staple);
     }
   });
 

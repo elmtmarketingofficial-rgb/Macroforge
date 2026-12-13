@@ -156,7 +156,7 @@ function Questions({ answers, setAnswers, onBuild, firstTime }) {
 }
 
 /* ---------------- the week ---------------- */
-export function WeekPlanner({ open, onClose, settings, setSettings, goals, meals, plan, setPlan, recipes, setRecipes, foods, setFoods, pantry, setGroceries, idFn, onSaved, firstRun }) {
+export function WeekPlanner({ open, onClose, settings, setSettings, goals, meals, plan, setPlan, recipes, setRecipes, foods, setFoods, pantry, groceries, setGroceries, idFn, onSaved, firstRun }) {
   const remembered = settings.week || null;
   const [answers, setAnswers] = useState(() => ({
     budget: remembered?.budget ?? null,
@@ -190,7 +190,8 @@ export function WeekPlanner({ open, onClose, settings, setSettings, goals, meals
         const w = buildWeek({
           goals: targets, slots: slotsOf(meals), startDate: s, days: 7,
           budget: a.budget, priorities: a.priorities, never: a.never, kitchen: a.kitchen, basics: a.basics,
-          pantry, lastWeek: lastWeekIds(plan, recipes, s),
+          // what you already have: the pantry, plus list items ticked as bought but not yet moved there
+          pantry: [...(pantry || []), ...(groceries || []).filter((g) => g && g.checked)], lastWeek: lastWeekIds(plan, recipes, s),
         });
         setWeek(w);
       } catch (e) {
@@ -358,7 +359,7 @@ export function WeekPlanner({ open, onClose, settings, setSettings, goals, meals
                   </div>
                   {week.list.fromPantry.length > 0 && (
                     <div className="text-xs mt-2" style={{ color: T.muted, lineHeight: 1.5 }}>
-                      From your pantry: {week.list.fromPantry.map((p) => `${shopName(p.name)} ${p.unitLabel === 'g' ? `${Math.round(p.qty)} g` : `×${round(p.qty)}`}`).join(', ')}.
+                      Already have (pantry or ticked off): {week.list.fromPantry.map((p) => `${shopName(p.name)} ${p.unitLabel === 'g' ? `${Math.round(p.qty)} g` : `×${round(p.qty)}`}`).join(', ')}.
                     </div>
                   )}
                   {week.list.assumed.length > 0 && (

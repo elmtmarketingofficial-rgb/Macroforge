@@ -182,7 +182,7 @@ export const WEEK_RECIPES: LibRecipe[] = [
     steps: [
       RICE,
       'Slice the steak thinly across the grain. Mince the garlic and grate the ginger. Cut the broccoli into small florets.',
-      'Heat half the oil in a large frying pan over high heat. Sear the beef in one layer, 1 to 2 minutes a side, until browned and 145°F (63°C). Move it to a plate.',
+      'Heat half the oil in a large frying pan over high heat. Sear the beef in one layer, 1 to 2 minutes a side, until browned and 145°F (63°C). Move it to a plate and let it rest 3 minutes while the broccoli cooks.',
       'Add the rest of the oil, the broccoli and 3 tablespoons of water. Cover and steam 3 minutes, then add the garlic and ginger for 1 minute.',
       'Stir in the honey, lime juice and a pinch of salt, return the beef and toss. Serve over the rice.',
     ],

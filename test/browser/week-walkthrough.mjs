@@ -144,8 +144,8 @@ try {
 
   // save
   await p.getByRole('button', { name: /Save this week/ }).click();
-  await p.getByText('Start with a stocked kitchen').waitFor();
-  check('Saving returns to first run at the kitchen step', true);
+  await p.getByText('Start with a stocked kitchen').waitFor().catch(() => {});
+  check('Saving returns to first run at the kitchen step', (await text(p)).includes('Start with a stocked kitchen'));
   await p.getByRole('button', { name: /Start empty instead/ }).click();
   await p.getByRole('button', { name: /Skip — set it up later/ }).click();
   await settle(p);
@@ -174,8 +174,8 @@ try {
 
   // a planned meal opens its recipe card
   await p.getByTitle('Open the recipe').first().click();
-  await p.locator('[data-testid=recipe-card]').waitFor();
-  check('A planned meal on the Plan tab opens its recipe card', true);
+  await p.locator('[data-testid=recipe-card]').waitFor().catch(() => {});
+  check('A planned meal on the Plan tab opens its recipe card', (await p.locator('[data-testid=recipe-card]').count()) === 1 && /Steps/.test(await p.locator('[data-testid=recipe-card]').textContent()));
   await shot(p, '07-plan-recipe-card');
   await p.mouse.click(4, 4);
 
@@ -186,6 +186,19 @@ try {
   const afterCheck = await held(p, 'mf2_groceries');
   const ticked = afterCheck.filter((g) => g.checked);
   check('Ticking an item marks it bought', ticked.length === 1, ticked.map((g) => g.name).join(', '));
+  // rebuilding the same week counts the ticked item as already bought, so it is not asked for again
+  await p.getByRole('button', { name: /Plan my week for me/ }).click();
+  await waitWeek(p);
+  await p.getByRole('button', { name: 'Week before' }).click();
+  await waitWeek(p);
+  const again = await text(p);
+  const tickedName = ticked[0] ? ticked[0].name.replace(/ \(cooked\)$/i, '') : '?';
+  const haveLine = (again.match(/Already have \(pantry or ticked off\):[^.]*\./) || [''])[0];
+  const onList = (await p.locator('[data-testid=week-list]').textContent()).includes(tickedName);
+  // fails only if the ticked food is back on the list with nothing counted as already had
+  check('Rebuilding the same week counts a ticked item as already bought', haveLine.includes(tickedName) || !onList, `${tickedName}: ${haveLine.includes(tickedName) ? 'counted as had' : 'not counted'}, ${onList ? 'still on list (remainder)' : 'not on list'}`);
+  await p.mouse.click(4, 4);
+  await p.waitForTimeout(300);
   await p.getByRole('button', { name: /move 1 bought to pantry/ }).click();
   await settle(p);
   const pantry = await held(p, 'mf2_pantry');
@@ -203,7 +216,7 @@ try {
   const repeats = week2.filter((id) => lastWeekSet.has(id));
   const dinners2 = week2.filter((_, i) => i % 4 === 2);
   check('The next build skips the questions (answers remembered)', (await p.locator('[data-testid=week-questions]').count()) === 0);
-  check('Next week avoids last week\'s recipes', repeats.length === 0 || /repeat last week/.test(head2), repeats.length ? `${repeats.length} repeats, and the week says so` : 'no repeats');
+  check('Next week avoids last week\'s recipes', repeats.length === 0 || /repeats? last week/.test(head2), repeats.length ? `${repeats.length} repeats, and the week says so` : 'no repeats');
   check('No dinner twice in the new week', new Set(dinners2).size === dinners2.length);
   await shot(p, '09-next-week');
   await p.getByRole('button', { name: /Save this week/ }).click();
@@ -297,7 +310,7 @@ try {
   await waitWeek(o);
   const wt = await text(o);
   const usesChicken = (await mealIds(o)).some((id) => /chicken/.test(id || ''));
-  check('The week planner takes pantry stock off the list', !usesChicken || wt.includes('From your pantry: Chicken breast'), usesChicken ? 'week uses chicken' : 'week uses no chicken breast');
+  check('The week planner takes pantry stock off the list', !usesChicken || wt.includes('Already have (pantry or ticked off): Chicken breast'), usesChicken ? 'week uses chicken' : 'week uses no chicken breast');
   await shot(o, '12-old-device-week');
 } catch (e) {
   check('walk-through completed without a stuck step', false, String(e && e.message || e).split('\n')[0]);

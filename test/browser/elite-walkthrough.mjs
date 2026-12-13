@@ -172,6 +172,7 @@ async function skipOnboarding(page, { targets } = {}) {
     await page.getByRole('button', { name: /^Next$/ }).click();
   } else {
     await page.getByRole('button', { name: /Skip — I'll set them later/ }).click();
+    await page.getByRole('button', { name: /Skip for now/ }).click(); // the "Your first week" step
     await page.getByRole('button', { name: /Start empty instead/ }).click();
   }
   await page.getByRole('button', { name: /Skip — set it up later/ }).click();

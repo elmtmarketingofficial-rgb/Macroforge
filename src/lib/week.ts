@@ -528,6 +528,7 @@ export type WeekPlan = {
   budget: { limit: number | null; total: number; over: number; fits: boolean | null };
   notes: string[];
   inputs: WeekInputs;
+  costWeight: number;                    // how hard money pulled when this week was built (a swap keeps it)
 };
 
 const LB = 453.6;
@@ -602,6 +603,7 @@ function assemble(ctx: Ctx, meals: WeekMeal[], inputs: WeekInputs): WeekPlan {
     budget: { limit, total, over, fits: limit == null ? null : whole <= Math.round(limit) },
     notes,
     inputs,
+    costWeight: ctx.costWeight,
   };
 }
 
@@ -609,7 +611,7 @@ function assemble(ctx: Ctx, meals: WeekMeal[], inputs: WeekInputs): WeekPlan {
  *  current one and any in `exclude`), then re-price the list. Returns null
  *  when nothing else fits. */
 export function swapMeal(plan: WeekPlan, index: number, exclude: string[] = []): WeekPlan | null {
-  const ctx = makeCtx(plan.inputs);
+  const ctx = { ...makeCtx(plan.inputs), costWeight: plan.costWeight || 1 };
   const meals: WeekMeal[] = plan.meals.map(({ date, slot, kind, recipeId, scale }) => ({ date, slot, kind, recipeId, scale }));
   const cur = meals[index];
   if (!cur) return null;
@@ -726,6 +728,7 @@ export function toGroceryRows(plan: WeekPlan, idFn: () => string) {
     protein: r.per.protein, carbs: r.per.carbs, fat: r.per.fat,
     checked: false, source: 'week', weekOf: plan.start,
     buy: r.buyLabel, price: Math.round(r.usd * 100) / 100, priceBasis: r.basis,
+    ...(r.staple ? { staple: true } : {}),      // oil, spices, honey...: "Plan from what I have" does not plan these as food
   }));
 }
 

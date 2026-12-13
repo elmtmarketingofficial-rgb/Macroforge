@@ -911,7 +911,7 @@ function PlanView({ settings, setSettings, plan, setPlan, groceries, setGrocerie
     setPlan((p) => [...p, ...targetDates.flatMap((d) => dayPlan.map((e) => ({ ...e, id: uid(), date: d })))]);
   };
   /* ingredients-first: the plan is generated FROM the grocery list + pantry */
-  const inventory = useMemo(() => [...groceries, ...pantry].map((g) => ({
+  const inventory = useMemo(() => [...groceries, ...pantry].filter((g) => !g.staple).map((g) => ({
     name: g.name, category: g.category,
     protein: g.protein, carbs: g.carbs, fat: g.fat,
     qty: g.qty, unitLabel: g.unitLabel || null,
@@ -941,9 +941,9 @@ function PlanView({ settings, setSettings, plan, setPlan, groceries, setGrocerie
     setPantry((ps) => {
       const next = [...ps];
       bought.forEach((b) => {
-        const i = next.findIndex((p) => p.name.trim().toLowerCase() === b.name.trim().toLowerCase());
+        const i = next.findIndex((p) => p.name.trim().toLowerCase() === b.name.trim().toLowerCase() && (p.unitLabel || null) === (b.unitLabel || null));
         if (i >= 0) next[i] = { ...next[i], qty: round((num(next[i].qty) || 0) + (num(b.qty) || 0)) };
-        else next.push({ id: uid(), name: b.name, category: b.category, protein: b.protein, carbs: b.carbs, fat: b.fat, unitLabel: b.unitLabel || null, qty: num(b.qty) || 1 });
+        else next.push({ id: uid(), name: b.name, category: b.category, protein: b.protein, carbs: b.carbs, fat: b.fat, unitLabel: b.unitLabel || null, qty: num(b.qty) || 1, ...(b.staple ? { staple: true } : {}) });
       });
       return next;
     });
@@ -1127,7 +1127,7 @@ function PlanView({ settings, setSettings, plan, setPlan, groceries, setGrocerie
                       <div className="px-3 pb-3 pt-1" style={{ borderTop: `1px solid ${T.border}` }}>
                         <div className="mb-2 mt-2"><TextField value={it.name} onChange={(v) => update(it.id, { name: v })} placeholder="Name" /></div>
                         <div className="grid grid-cols-4 gap-2">
-                          <div><Label>{it.unitLabel === 'g' ? 'Grams' : 'Servings'}</Label><div className="mt-1"><NumField value={it.qty} onChange={(v) => update(it.id, it.buy || it.price ? { qty: v, buy: null, price: null } : { qty: v })} align="center" /></div></div>
+                          <div><Label>{it.unitLabel === 'g' ? (/\((cooked)\)$/i.test(it.name) ? 'Grams cooked' : 'Grams') : 'Servings'}</Label><div className="mt-1"><NumField value={it.qty} onChange={(v) => update(it.id, it.buy || it.price ? { qty: v, buy: null, price: null } : { qty: v })} align="center" /></div></div>
                           {MK.map((k) => <div key={k}><div style={{ height: 13 }}><span className="uppercase" style={{ color: T.faint, fontSize: 10, letterSpacing: '0.08em', fontWeight: 700 }}>{MACROS[k].short}</span></div><div className="mt-1"><NumField value={it[k]} onChange={(v) => update(it.id, { [k]: v })} align="center" /></div></div>)}
                         </div>
                         <div className="flex items-center justify-between mt-3">
@@ -2635,7 +2635,7 @@ function OnboardingModal({ open, onDone, settings, setSettings, onAddStarterPack
               <PrimaryBtn onClick={applyManual} full dim={!manualOk}><Check size={15} /> Save targets</PrimaryBtn>
             </>
           )}
-          <Skip to={3}>Skip — I'll set them later in Coach</Skip>
+          <Skip to={2}>Skip — I'll set them later in Coach</Skip>
           <Dots />
         </>
       )}
@@ -3342,7 +3342,7 @@ export default function App() {
       {weekOpen && (
         <Suspense fallback={null}>
           <WeekPlanner open={weekOpen} onClose={closeWeek} settings={settings} setSettings={setSettings} goals={effSettings.goals} meals={meals}
-            plan={plan} setPlan={setPlan} recipes={recipes} setRecipes={setRecipes} foods={foods} setFoods={setFoods} pantry={pantry} setGroceries={setGroceries}
+            plan={plan} setPlan={setPlan} recipes={recipes} setRecipes={setRecipes} foods={foods} setFoods={setFoods} pantry={pantry} groceries={groceries} setGroceries={setGroceries}
             idFn={uid} firstRun={weekFromOnboarding.current}
             onSaved={(start) => { setPlanFocus((p) => ({ date: start, n: (p?.n || 0) + 1 })); setTab('plan'); closeWeek(); }} />
         </Suspense>

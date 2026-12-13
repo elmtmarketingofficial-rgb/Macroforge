@@ -158,6 +158,8 @@ try {
   await shot(phone, '01-settings-ai-assistants-row');
   await phone.getByText('AI assistants', { exact: true }).click();
   await phone.waitForTimeout(300);
+  // the dialog fades in; a fixed wait alone failed this once on a slow run (13 Dec)
+  await phone.getByText('Turn on device sync').first().waitFor({ timeout: 3000 }).catch(() => {});
   check('Without sync, the screen says sync comes first', (await text(phone)).includes('Turn on device sync'));
   await shot(phone, '02-assistants-needs-sync');
   await phone.getByRole('button', { name: 'Turn on device sync' }).click();

@@ -331,6 +331,10 @@ outside this file and need someone with edit rights on them:
    moment is never written over; counts only). Reading production's
    database settings is refused to the engineering session, so Ethan runs
    it from his own PowerShell.
+   **Done 13 Dec** (Ethan ran it): 6 invite records, all 6 had fingerprints,
+   all 6 stripped, none changed meanwhile, 6 records after, 0 with
+   fingerprints. His Vercel sign-in had expired, so he pasted the database
+   address and token into the script instead of it fetching them.
 11. ~~**A secret of its own for hashing addresses and signing unsubscribe
    links.**~~ **Resolved 12 Dec without a new variable** (the engineering
    lead's brief):

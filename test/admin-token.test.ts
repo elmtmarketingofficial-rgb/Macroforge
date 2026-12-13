@@ -49,8 +49,9 @@ let saved: string | undefined;
 beforeAll(() => { saved = process.env.ADMIN_TOKEN; process.env.ADMIN_TOKEN = ADMIN; });
 afterAll(() => { if (saved === undefined) delete process.env.ADMIN_TOKEN; else process.env.ADMIN_TOKEN = saved; });
 
-/* A URL in app source that carries the admin token. */
-const TOKEN_URL = /[?&]token=\$\{/;
+/* A URL in app source that carries the admin token, however it is built:
+   a literal "?token=" or "&token=", or URLSearchParams given a token. */
+const TOKEN_URL = /[?&]token=|searchParams\.(set|append)\(\s*['"`]token['"`]|URLSearchParams\(\s*\{[^}]*\btoken\b/;
 const appSources = (dir = join(root, 'src')): string[] =>
   readdirSync(dir).flatMap((n) => {
     const p = join(dir, n);
@@ -59,9 +60,15 @@ const appSources = (dir = join(root, 'src')): string[] =>
   });
 
 describe('the Developer screens send the token in a header', () => {
-  it('CONTROL: the check finds the token in a URL written the old way', () => {
-    // App.jsx ReportsModal until 12 Dec 2026
-    expect(TOKEN_URL.test('fetch(`/api/track?token=${encodeURIComponent(token)}&days=30`)')).toBe(true);
+  it('CONTROL: the check finds the token in a URL however it is written', () => {
+    // App.jsx ReportsModal until 12 Dec 2026, then three other ways to build one
+    for (const line of [
+      'fetch(`/api/track?token=${encodeURIComponent(token)}&days=30`)',
+      "fetch('/api/report?token=' + token)",
+      "u.searchParams.set('token', token)",
+      'new URLSearchParams({ days: 30, token })',
+    ]) expect(TOKEN_URL.test(line)).toBe(true);
+    expect(TOKEN_URL.test("adminGet('/api/track?days=30', token)")).toBe(false);
   });
   it('no app source builds a URL with the token in it', () => {
     expect(appSources().filter((f) => TOKEN_URL.test(readFileSync(f, 'utf8')))).toEqual([]);
@@ -83,19 +90,27 @@ describe('the four endpoints the Developer screens read', () => {
       const ok = await run(h, { method: 'GET', headers: { 'x-admin-token': ADMIN } });
       expect(ok.status).toBe(200);
       expect(ok.headers['Cache-Control']).toBe('no-store');
-      expect((await run(h, { method: 'GET' })).status).toBe(401);
-      expect((await run(h, { method: 'GET', headers: { 'x-admin-token': 'wrong' } })).status).toBe(401);
-      expect((await run(h, { method: 'GET', headers: { 'x-admin-token': '' } })).status).toBe(401);
+      for (const headers of [{}, { 'x-admin-token': 'wrong' }, { 'x-admin-token': '' }]) {
+        const no = await run(h, { method: 'GET', headers });
+        expect(no.status).toBe(401);
+        expect(no.headers['Cache-Control']).toBe('no-store'); // refusals are never cached either
+      }
     });
     it(`${name}: still takes ?token= from a copy of the app installed before the change`, async () => {
       expect((await run(h, { method: 'GET', query: { token: ADMIN } })).status).toBe(200);
       expect((await run(h, { method: 'GET', query: { token: 'wrong' } })).status).toBe(401);
     });
   }
-  it('with no ADMIN_TOKEN on the server, nothing opens them', async () => {
-    const h = createSignupHandler({ redis: createRedisMock().redis, configured: false, env: {} });
-    expect((await run(h, { method: 'GET', headers: { 'x-admin-token': ADMIN } })).status).toBe(401);
-    expect(isAdmin({ headers: { 'x-admin-token': '' } }, { env: {} })).toBe(false);
+  it('with no ADMIN_TOKEN on the server, or a blank one, nothing opens them', async () => {
+    for (const env of [{}, { ADMIN_TOKEN: '' }, { ADMIN_TOKEN: ' ' }]) {
+      const h = createSignupHandler({ redis: createRedisMock().redis, configured: false, env });
+      // "undefined" and "null" are what a missing value turns into as a string
+      for (const t of [ADMIN, 'undefined', 'null', ' ', '']) {
+        expect((await run(h, { method: 'GET', headers: { 'x-admin-token': t } })).status).toBe(401);
+        expect((await run(h, { method: 'GET', query: { token: t } })).status).toBe(401);
+        expect(isAdmin({ headers: { 'x-admin-token': t } }, { env })).toBe(false);
+      }
+    }
   });
   it('the header wins over a query token', () => {
     expect(adminTokenOf({ headers: { 'x-admin-token': 'from-header' }, query: { token: 'from-query' } }, { legacyQuery: true })).toBe('from-header');
@@ -128,6 +143,13 @@ describe('broadcast, which no copy of the app calls, never takes the token from 
 });
 
 describe('nothing uses the admin token itself as a key', () => {
+  it('no secret given means no key and no link, whatever the process itself holds', () => {
+    expect(process.env.ADMIN_TOKEN).toBe(ADMIN); // the process has one (beforeAll)
+    expect(subkey('unsub', undefined)).toBe('');
+    expect(subkey('unsub', '  ')).toBe('');
+    expect(unsubToken('tester@example.com', undefined)).toBe('');
+    expect(unsubToken('tester@example.com', '')).toBe('');
+  });
   it('each purpose gets its own key, and none of them is the token', () => {
     const u = subkey('unsub', ADMIN); const i = subkey('iphash', ADMIN);
     expect(u).toMatch(/^[0-9a-f]{64}$/);

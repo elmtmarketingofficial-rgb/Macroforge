@@ -46,8 +46,11 @@ const visitorHash = (req, did) => {
   /* Still the raw ADMIN_TOKEN, not a derived key (api/_admin.js), on purpose:
      the 30-day unique count is a union of the daily counts (PFCOUNT over the
      days, below), so any change to this salt counts every returning visitor
-     twice in every window that spans the change. Change it only together
-     with a decision to restart the unique-visitor figure. */
+     twice in every window that spans the change. Rotating ADMIN_TOKEN
+     restarts the figure anyway (api/_admin.js recommends rotating at the
+     deploy that moves it out of URLs); if that happens, switch this to
+     subkey('track', process.env.ADMIN_TOKEN) in the same deploy so the
+     figure restarts once, not twice. */
   const salt = process.env.ADMIN_TOKEN || 'macroforge';
   if (did) return createHash('sha256').update(`d|${did}|${salt}`).digest('hex').slice(0, 16);
   const ip = String(req?.headers['x-forwarded-for'] || '').split(',')[0].trim();

@@ -6,7 +6,7 @@ and deployed; nothing here was tried against macroforge.club.
 
 **How it was checked** (final state of the branch; each round's results are
 at the end)
-- Unit suite: 316 passing before, 383 passing after (22 files).
+- Unit suite: 316 passing before, 384 passing after (22 files).
 - `tsc --noEmit`: 11 errors before and after, the same files, none in changed code.
 - `vite build`: passes.
 - Vercel functions: 12 before and after.
@@ -325,21 +325,45 @@ photo limiter's address hash.
   someone decides to restart that figure.
 - **Docs:** `PROMPT-CLAUDE-CODE.md` told every new session to check the
   funnel at `/api/track?token=…`. It now gives the header form.
+- **Rotate the token at this deploy** (Ethan's: env values are his). Derived
+  keys keep one use of the token from weakening another. They do nothing for
+  a token already seen, and this one was sent in URLs until now.
+  - Rotating is free at the deploy that first ships this branch: no
+    unsubscribe link has been sent yet, so none breaks.
+  - The unique-visitor figure restarts once. If it is rotated, switch
+    `api/track.js`'s salt to `subkey('track', …)` in the same deploy, so the
+    figure restarts once, not twice.
+  - The Developer screen's device takes the new token from `#admin=<token>`.
+  - Once rotated, the logged old token opens nothing, so the `?token=`
+    fallback protects only an old installed copy.
+- **Blank tokens:** an unset, empty or blank server token opens nothing. That
+  includes the strings "undefined" and "null" a missing value can turn into.
 - **Elite:** its admin actions carry the token in a POST body
   (`api/_elite-core.js` `adminOk`, constant-time), not in a URL. Nothing
   there needed moving, and that file was not touched.
 
-**Evidence.** `test/admin-token.test.ts`, 18 tests:
-- no app source builds a URL with the token; its CONTROL shows the check
-  catching the old line;
-- for each of the four endpoints: the header opens it, uncached; none, wrong
-  or empty is refused; the old query still works;
+**Evidence.** `test/admin-token.test.ts`, 19 tests:
+- no app source builds a URL with the token, whether by template literal,
+  string concatenation or URLSearchParams. Its CONTROL shows the check
+  catching each form, and passing the new call;
+- for each of the four endpoints: the header opens it; none, wrong or empty
+  is refused; every answer, refusals included, is uncached; the old query
+  still works;
+- with no server token, or a blank one, nothing opens them: not the real
+  token, "undefined", "null", blank or empty, by header or query;
+- no secret given means no key and no unsubscribe link, even though the
+  process holds a token;
 - broadcast refuses `?token=` and takes the header or the body;
 - the derived keys differ from each other and from the token. An
   unsubscribe token is not what signing with the raw token gives, and the
   photo bucket uses the "iphash" key.
-- Mutation run: signing with the raw token again, or letting broadcast take
-  `?token=` again, fails 3 tests. Files restored and hash-checked.
+- Mutation runs (files restored and hash-checked after each), every one of
+  which fails tests:
+  - signing with the raw token again, or letting broadcast take `?token=`
+    again (3 tests);
+  - dropping the blank-token guard, or the old `!want` guard (1 each);
+  - setting no-store only on success (4);
+  - restoring the default secret (1).
 - Walk-through: the Developer screen sends the header to all four endpoints,
   with no token in any URL.
 - The built JS has no `token=` URL.
@@ -388,10 +412,26 @@ photo limiter's address hash.
 | Baseline (main) | `4132789` | 316 | 11 | passes | 12 | — |
 | 1: the ten items | `0ac4a87` | 360 | 11 | passes | 12 | 31 of 31 |
 | 2: review findings | `cceeeef` | 364 | 11 | passes | 12 | 39 of 39 |
-| 3: admin token, /join card | this round | 383 | 11 | passes | 12 | 41 of 41 |
+| 3: admin token, /join card | `cdcbc20` | 383 | 11 | passes | 12 | 41 of 41 |
+| 3: its review fixes | this commit | 384 | 11 | no `src/` change | 12 | no client change |
 
 The engineering lead ran round 2 again independently: 364 passing, tsc 11,
 build clean, walk-through 39 of 39.
+
+Round 3 had its own independent review of `cdcbc20`:
+- No way in without the right token. It checked arrays, empty and missing
+  values, header case, GET with a body, a body token on GET, and `?token=`
+  on broadcast.
+- No-store is set on every admin answer, and the other branch's files are
+  untouched.
+- It upheld the track.js salt reasoning.
+- What it found, all fixed in the commit after:
+  - rotation was discouraged rather than advised;
+  - an explicit `undefined` secret quietly fell back to the process's token;
+  - `ROADMAP.md` still showed `?token=`;
+  - three tests could not fail on mutations that matter;
+  - a whitespace-only server token could be matched. This one predates the
+    branch.
 
 Round 3's walk-through ran against a Vite server already on the port, which
 this session did not start. It was serving this branch's uncommitted round-3

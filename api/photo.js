@@ -99,7 +99,7 @@ const ipOf = (req) =>
    runs, previews) a random secret per server instance stands in, which only
    makes the limit looser there. */
 const FALLBACK_SALT = randomBytes(16).toString('hex');
-export function addressBucket(req, day, salt = subkey('iphash') || FALLBACK_SALT) {
+export function addressBucket(req, day, salt = subkey('iphash', process.env.ADMIN_TOKEN) || FALLBACK_SALT) {
   return `i:${createHash('sha256').update(`photo|${day}|${ipOf(req)}|${salt}`).digest('hex').slice(0, 24)}`;
 }
 

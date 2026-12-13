@@ -6,9 +6,11 @@
    of the address, cut to 132 bits, under a key derived from the server's
    ADMIN_TOKEN for this purpose only (subkey "unsub", api/_admin.js). Nothing new
    is stored to make it work; unsubscribing works out which signup a token
-   belongs to by signing each address on the list again. If ADMIN_TOKEN ever
-   changes, links in emails already sent stop matching, so don't rotate it
-   casually. With no ADMIN_TOKEN no link can be made, and nothing is sent.
+   belongs to by signing each address on the list again. Once links are out,
+   changing ADMIN_TOKEN makes them stop matching (the page then says
+   "Nothing to unsubscribe"): rotate it at the deploy that first ships this,
+   when no link exists yet (api/_admin.js), not casually after. With no
+   ADMIN_TOKEN no link can be made, and nothing is sent.
 
    It lives in api/signup.js (GET shows the page, POST does it) because
    MacroForge is at Vercel Hobby's limit of 12 functions. The underscore keeps
@@ -22,6 +24,7 @@ const norm = (email) => String(email || '').trim().toLowerCase();
 /** The token for one address. Same address and secret, same token. The
  *  secret (ADMIN_TOKEN) only derives the key; it never signs anything itself. */
 export function unsubToken(email, secret) {
+  if (!secret) return ''; // no secret given: no link, whatever the process holds
   const key = subkey('unsub', secret);
   if (!key) return '';
   return createHmac('sha256', key).update(`macroforge-unsubscribe-v1|${norm(email)}`).digest('base64url').slice(0, 22);

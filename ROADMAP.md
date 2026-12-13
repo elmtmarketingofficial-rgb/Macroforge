@@ -74,8 +74,9 @@ Caveat on the pre-fix column: commit `560b76f` (10 Aug) fixed `app_new` firing
 ahead of the invite gate, which had been counting crawlers. Anything older than
 10 Aug overstates the top of the funnel by roughly an order of magnitude.
 
-Re-read with `/api/track?token=<ADMIN_TOKEN>&days=30` — token in
-`.secrets.local`. Record the date, numbers and window here each time.
+Re-read with `GET /api/track?days=30` and the header `X-Admin-Token:
+<ADMIN_TOKEN>` (token in `.secrets.local`; never in the URL, which request
+logs keep). Record the date, numbers and window here each time.
 
 ---
 
@@ -332,6 +333,15 @@ outside this file and need someone with edit rights on them:
    The visitor-count salt in `api/track.js` is still the raw token on
    purpose: changing it would double-count returning visitors in the 30-day
    unique figure (PRIVACY-FIXES.md §11). *Raised 12 Dec.*
+12. **Rotate `ADMIN_TOKEN` at the deploy that ships `fix/privacy-truth`.**
+   Until then the Developer screen sent it in URLs, so request logs may hold
+   it, and derived keys don't help a token that has already been seen.
+   - Rotating then costs nothing: no unsubscribe link has been sent yet.
+   - It costs one restart of the unique-visitor figure. Switch `api/track.js`
+     to `subkey('track', …)` in the same deploy so it restarts only once.
+   - Afterwards, re-seed the Developer device with `#admin=<new token>` and
+     update `.secrets.local`.
+   Ethan's: env values are his. *Raised 12 Dec.*
 
 ## Privacy fixes — 12 Dec 2026 (branch `fix/privacy-truth`)
 

@@ -10,6 +10,13 @@
    this, the same rule as the sync code's ?code= (ROADMAP.md). Endpoints no
    copy of the app calls (broadcast) never accept it.
 
+   Rotating it. Derived keys keep one use of the token from weakening
+   another; they do nothing for a token that has already been seen, and until
+   12 Dec this one was sent in URLs. Rotate it at the deploy that carries this
+   change: no unsubscribe link has been sent yet, so nothing breaks, and the
+   unique-visitor figure (api/track.js) restarts once. The device that uses
+   the Developer screen takes the new one from #admin=<token>.
+
    What it keys. Nothing uses the token itself as a key. Each use gets its
    own key, HMAC(ADMIN_TOKEN, "macroforge/<purpose>/v1"): "unsub" signs
    unsubscribe links (api/_unsub.js), "iphash" hashes a keyless photo
@@ -37,7 +44,8 @@ export function adminTokenOf(req, { legacyQuery = false } = {}) {
 export function isAdmin(req, { env = process.env, legacyQuery = false } = {}) {
   const want = env.ADMIN_TOKEN;
   const got = adminTokenOf(req, { legacyQuery });
-  if (!want || !got) return false;
+  // an unset, empty or blank server token opens nothing
+  if (typeof want !== 'string' || !want.trim() || !got) return false;
   return timingSafeEqual(digest(got), digest(want));
 }
 
@@ -51,8 +59,10 @@ export function requireAdmin(req, res, opts = {}) {
   return false;
 }
 
-/** The key for one purpose, derived from ADMIN_TOKEN; '' when there is none. */
-export function subkey(purpose, secret = process.env.ADMIN_TOKEN) {
-  if (!secret) return '';
+/** The key for one purpose, derived from the ADMIN_TOKEN passed in; '' when
+ *  none is. No default: a caller that means "no secret" must get no key, never
+ *  the process's own token by accident. */
+export function subkey(purpose, secret) {
+  if (typeof secret !== 'string' || !secret.trim()) return '';
   return createHmac('sha256', String(secret)).update(`macroforge/${purpose}/v1`).digest('hex');
 }

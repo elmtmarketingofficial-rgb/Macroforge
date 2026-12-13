@@ -24,13 +24,13 @@ const TODAY = '2026-12-07';
 const NOW = Date.parse('2026-12-07T15:00:00Z');
 const ALL = ['see_food', 'see_weight', 'see_training', 'log_workouts', 'add_shopping', 'set_targets'];
 
-function setup(opts: { sendPush?: any } = {}) {
+function setup(opts: { sendPush?: any; env?: Record<string, string> } = {}) {
   const mock = createRedisMock();
   let clock = NOW;
   const pushes: any[] = [];
   const sendPush = opts.sendPush || (async (sub: any, payload: string) => { pushes.push({ endpoint: sub.endpoint, payload: JSON.parse(payload) }); return 'sent'; });
   const elite = createElite({
-    redis: mock.redis, now: () => clock, env: { ADMIN_TOKEN: ADMIN, ANTHROPIC_API_KEY: 'test-key' },
+    redis: mock.redis, now: () => clock, env: { ADMIN_TOKEN: ADMIN, ANTHROPIC_API_KEY: 'test-key', ...opts.env },
     callModel: async () => ({ text: 'ok' }), sendPush, log: { error() {} },
   });
   const sync = createSyncHandler({ redis: mock.redis, configured: true, onDelete: (h: string) => elite.endMember(h) });
@@ -332,9 +332,29 @@ async function agentFor(t: ReturnType<typeof setup>, scopes: string[], name = 'C
   return { key: r.body.key, linkId: r.body.agent.linkId, agentId: r.body.agent.agent.id };
 }
 
-describe('connecting an AI assistant is Elite, member-made, and stores only a hash', () => {
-  it('refuses a member without Elite; gives an Elite member a key once and keeps only its hash', async () => {
+/* Ethan, 12 Dec 2026: assistants are open to every member by default. The
+   Elite-only rule stays one setting away (ASSISTANTS_NEED_ELITE=true), and
+   the tests below that need it say so. */
+const ELITE_ONLY = { ASSISTANTS_NEED_ELITE: 'true' };
+
+describe('connecting an AI assistant is member-made and stores only a hash', () => {
+  it('open to every member by default: a key without Elite, but only once something is synced', async () => {
     const t = setup();
+    const unsynced = await t.act('member.createAgent', { code: MEMBER, name: 'Claude Desktop', scopes: ['see_food'] });
+    expect(unsynced.status).toBe(409);
+    expect(unsynced.body.reason).toBe('sync');
+    expect((await t.push(MEMBER, 0, memberBlob())).status).toBe(200);
+    const yes = await t.act('member.createAgent', { code: MEMBER, name: 'Claude Desktop', scopes: ['see_food'] });
+    expect(yes.status).toBe(200);
+    expect(yes.body.key).toMatch(/^AK(-[A-Z0-9]{4}){7}$/);
+    expect((await t.act('agent.summary', { key: yes.body.key, today: TODAY })).status).toBe(200);
+    // trainers and the coach chat stay Elite
+    expect((await t.act('member.lookupTrainer', { code: MEMBER, trainerCode: 'TR-AAAA-BBBB' })).status).toBe(403);
+    expect((await t.act('member.chat', { code: MEMBER, messages: [{ role: 'user', content: 'hi' }] })).status).toBe(403);
+  });
+
+  it('with ASSISTANTS_NEED_ELITE=true: refuses a member without Elite; gives an Elite member a key once and keeps only its hash', async () => {
+    const t = setup({ env: ELITE_ONLY });
     expect((await t.push(MEMBER, 0, memberBlob())).status).toBe(200);
     const no = await t.act('member.createAgent', { code: MEMBER, name: 'Claude Desktop', scopes: ['see_food'] });
     expect(no.status).toBe(403);
@@ -403,8 +423,16 @@ describe('agent.summary: the scoped summary, never the raw copy', () => {
     expect(JSON.stringify(s)).not.toContain('Chicken and rice');
   });
 
-  it('pauses with Elite and comes back with it; deleting nothing', async () => {
+  it('by default, pausing Elite does not pause an assistant', async () => {
     const t = setup();
+    const code = await eliteMember(t);
+    const a = await agentFor(t, ['see_food']);
+    await t.act('admin.setElite', { token: ADMIN, eliteCode: code, active: false });
+    expect((await t.act('agent.summary', { key: a.key, today: TODAY })).status).toBe(200);
+  });
+
+  it('with ASSISTANTS_NEED_ELITE=true: pauses with Elite and comes back with it; deleting nothing', async () => {
+    const t = setup({ env: ELITE_ONLY });
     const code = await eliteMember(t);
     const a = await agentFor(t, ['see_food']);
     await t.act('admin.setElite', { token: ADMIN, eliteCode: code, active: false });

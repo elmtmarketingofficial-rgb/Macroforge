@@ -37,14 +37,29 @@
      mf:agentkey:<sha>         → assistant link id (private key lookup; key never stored)
      mf:subs:m:<h>             set of push subscription ids (fields of the mf:subs hash) for a member
      mf:pushq:<h>              set for 10 minutes after a "your trainer added something" push
-     mf:eliteq:… / mf:chatq:…  daily counters, expire after two days */
+     mf:eliteq:… / mf:chatq:…  daily counters, expire after two days
+
+   The hosted assistant connector (api/_connector.js, reached at /mcp and
+   /oauth/*) keeps its records here too. Every secret is stored as a hash:
+     mf:oauth:client:<id>      a registered assistant app {id, name, redirectUris, created}
+     mf:oauth:req:<sha>        an approval waiting on the member, by its page token
+     mf:oauth:pair:<sha>       a pairing code shown on that page → the page token's hash
+     mf:oauth:code:<sha>       a one-time authorization code {linkId, clientId, redirectUri, challenge, exp}
+     mf:oauth:codeused:<sha>   that code has been spent (a second try revokes what it gave)
+     mf:oauth:at:<sha>         an access token {linkId, clientId, exp}
+     mf:oauth:rt:<sha>         a refresh token {linkId, clientId, exp}; spent on use
+     mf:oauth:rtused:<sha>     a spent refresh token, so a replay is noticed
+     mf:oauth:tl:<linkId>      set of every token key issued for one assistant link
+   An assistant made through the connector is an ordinary assistant link (kind
+   'agent') with a `connector` field and no key; removing it removes its tokens. */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { CODE_RE, MAX_BYTES, syncKeyOf, keysOf, CAS_LUA } from './_sync-core.js';
 import {
   cleanScopes, LIMITS, normTrainerCode, normEliteCode, normTrainerKey, normAgentKey, agentLabel, formatCode, cleanText,
   sanitizeWorkout, sanitizeGroceryItem, sanitizeAssignment, summarizeMember, isIsoDate, addDaysIso, AGENT_SCOPE_IDS,
-  resolveTargets, activeAssignments, calsFrom, entryMacros, weightTrend, num, exercisesOf, setsOf, TARGET_KCAL_MIN,
+  resolveTargets, activeAssignments, calsFrom, entryMacros, weightTrend, num, exercisesOf, setsOf, TARGET_KCAL_MIN, cleanTimeZone,
 } from '../src/lib/elite.js';
+import { planWeek, swapWeekMeal, saveWeekInto, decodeToken, cleanStart } from './_week.js';
 
 export const KEYS = {
   elite: (h) => `mf:elite:${h}`,
@@ -66,7 +81,34 @@ export const KEYS = {
   pushGate: (h) => `mf:pushq:${h}`,
   quota: (what, who, day) => `mf:eliteq:${what}:${who}:${day}`,
   chat: (h, day) => `mf:chatq:${h}:${day}`,
+  oauthClient: (id) => `mf:oauth:client:${id}`,
+  oauthRequest: (s) => `mf:oauth:req:${s}`,
+  oauthPair: (s) => `mf:oauth:pair:${s}`,
+  oauthCode: (s) => `mf:oauth:code:${s}`,
+  oauthCodeUsed: (s) => `mf:oauth:codeused:${s}`,
+  oauthAccess: (s) => `mf:oauth:at:${s}`,
+  oauthRefresh: (s) => `mf:oauth:rt:${s}`,
+  oauthRefreshUsed: (s) => `mf:oauth:rtused:${s}`,
+  oauthTokensOf: (linkId) => `mf:oauth:tl:${linkId}`,
+  oauthClaim: (s) => `mf:oauth:claim:${s}`, // set once by whichever approval or refusal of a request comes first
 };
+
+/** What a member, an assistant or the connect page is told when AI assistants
+ *  are not part of the member's plan. No tier name, no price, no upgrade link:
+ *  this text reaches assistants' apps, which forbid selling inside them. */
+export const NOT_ON_PLAN = {
+  connect: 'Connecting an AI assistant isn’t part of your MacroForge plan.',
+  agent: 'AI assistant access isn’t part of this member’s MacroForge plan right now, so this assistant is paused. Nothing has been deleted.',
+};
+
+/** The one switch for who may connect an AI assistant (the hosted connector
+ *  and AK- keys alike). Ethan's decision, 12 Dec 2026: every member, free —
+ *  so unset means no Elite needed, only a synced copy for the assistant to
+ *  read. ASSISTANTS_NEED_ELITE=true turns the Elite-only rule back on without
+ *  a rebuild: then only Elite members may connect one, and pausing Elite
+ *  pauses every assistant. Trainer links and the coach chat stay Elite either
+ *  way. Every other limit holds in both settings. */
+export const assistantsNeedElite = (env) => String((env && env.ASSISTANTS_NEED_ELITE) ?? '').trim().toLowerCase() === 'true';
 
 /* Rewrites a trainer link record (new scopes or name) only while the link is
    still live: its pair key still names it and it is still in the member's set.
@@ -89,6 +131,7 @@ export const PUSH_TEXT = {
   targets: 'set new targets in MacroForge',
   goal: 'added a goal in MacroForge',
   note: 'left you a note in MacroForge',
+  saveWeek: 'planned your week in MacroForge',
 };
 
 /** What the per-address signup limit counts by: an IPv4 address whole, an
@@ -263,6 +306,11 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
   const isActive = (rec) => !!rec && !rec.paused && (!rec.until || Date.parse(rec.until) > now());
   const eliteView = (rec) => (rec ? { active: isActive(rec), since: rec.since || null, until: rec.until || null, paused: !!rec.paused } : { active: false, since: null, until: null, paused: false });
   const eliteActive = async (h) => isActive(await eliteRecord(h));
+  /* Who may have an AI assistant: every member with a synced copy, or only
+     Elite members if ASSISTANTS_NEED_ELITE is "true". Read once per server start. */
+  const needElite = assistantsNeedElite(env);
+  const agentAllowed = async (h) => !needElite || eliteActive(h);
+  const synced = async (h) => (Number(await redis('GET', keysOf(h).rev)) || 0) > 0;
 
   /* ---- trainers ---- */
   const trainerById = async (id) => (id ? parse(await redis('GET', KEYS.trainer(id))) : null);
@@ -284,10 +332,22 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
   /* The record goes last: once the pair key and the set entry are gone, the
      update script refuses to write it back, so nothing can bring it back after
      this finishes. */
+  /** Every access and refresh token the connector issued for one assistant.
+   *  The tokens are already useless once the link is off the member's list
+   *  (every request checks); this removes the records too. */
+  const revokeAgentTokens = async (linkId) => {
+    const keys = (await redis('SMEMBERS', KEYS.oauthTokensOf(linkId))) || [];
+    // only token records belong in this set; anything else is left alone. One
+    // DEL for all of them, so a long list cannot turn removal into a timeout.
+    const tokens = keys.filter((k) => typeof k === 'string' && (k.startsWith('mf:oauth:at:') || k.startsWith('mf:oauth:rt:')));
+    await redis('DEL', KEYS.oauthTokensOf(linkId), ...tokens);
+  };
   const removeLink = async (link) => {
     if (isAgent(link)) {
-      await redis('DEL', KEYS.agentByKey(link.keyHash));
+      // an assistant made through the connector has no key, only tokens
+      if (link.keyHash) await redis('DEL', KEYS.agentByKey(link.keyHash));
       await redis('SREM', KEYS.memberAgents(link.memberKey), link.id);
+      await revokeAgentTokens(link.id);
     } else {
       if ((await redis('GET', KEYS.linkPair(link.memberKey, link.trainerId))) === link.id) await redis('DEL', KEYS.linkPair(link.memberKey, link.trainerId));
       await redis('SREM', KEYS.memberLinks(link.memberKey), link.id);
@@ -315,6 +375,11 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
   const agentsOfMember = (h) => linksIn(KEYS.memberAgents(h));
   /** Everyone whose records count for this member: linked trainers and assistants. */
   const actorIdsOf = async (h) => [...(await linksOfMember(h)), ...(await agentsOfMember(h))].map(actorIdOf);
+  /** The actors whose targets are in force for a member, as the app decides it
+   *  (src/lib/elite.js, actorsInForce): a trainer only while the member's Elite
+   *  is active; an assistant whenever it may act, which every caller of this has
+   *  already established through agentGate. For what an assistant reads. */
+  const inForceIdsOf = async (h) => [...((await eliteActive(h)) ? await linksOfMember(h) : []), ...(await agentsOfMember(h))].map(actorIdOf);
   const memberLinkView = async (links) => {
     const out = [];
     for (const l of links) {
@@ -323,7 +388,13 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
     }
     return out;
   };
-  const agentView = (l) => ({ linkId: l.id, agent: { id: l.agentId, name: l.name }, scopes: l.scopes, created: l.created });
+  /* `connector` (the address it signs the member back in to) only for an
+     assistant approved through the connect page, so the app can show where it
+     lives; a key-made assistant's view is unchanged. */
+  const agentView = (l) => ({
+    linkId: l.id, agent: { id: l.agentId, name: l.name }, scopes: l.scopes, created: l.created,
+    ...(l.connector ? { connector: { host: l.connector.host, ...(l.connector.via === 'code' ? { via: 'code' } : {}) } } : {}),
+  });
 
   /* ---- assistants ---- */
   const authAgent = async (key) => {
@@ -404,8 +475,8 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       return { fail: isAgent(link) ? R(401, { error: 'That assistant key isn’t recognised. The member may have removed it.' }) : R(404, { error: 'That client isn’t linked to you any more.' }) };
     }
     const who = isAgent(link) ? 'The member' : link.memberName || 'This client';
-    if (!(await eliteActive(link.memberKey))) {
-      return { fail: R(403, { error: isAgent(link) ? 'This member’s Elite membership is paused, so this assistant’s access is paused too. Nothing has been deleted.' : `${who}’s Elite membership is paused, so your access is paused too. Nothing has been deleted.`, reason: 'elite' }) };
+    if (isAgent(link) ? !(await agentAllowed(link.memberKey)) : !(await eliteActive(link.memberKey))) {
+      return { fail: R(403, { error: isAgent(link) ? NOT_ON_PLAN.agent : `${who}’s Elite membership is paused, so your access is paused too. Nothing has been deleted.`, reason: 'elite' }) };
     }
     if (scope && !(link.scopes || []).includes(scope)) {
       return { fail: R(403, { error: isAgent(link) ? 'The member hasn’t given this assistant that permission.' : `${who} hasn’t given you that permission.`, reason: 'scope' }) };
@@ -424,9 +495,14 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
   }
 
   /** In front of every assistant read and write: the key the member made is the
-   *  whole credential and names exactly one link. */
-  async function agentGate(body, scope) {
-    const link = await authAgent(body.key);
+   *  whole credential and names exactly one link. The hosted connector has
+   *  already turned its bearer token into a link id, and passes that id in
+   *  `ctx` — set only by server code in this process, never from a request
+   *  body (api/elite.js builds ctx from the IP and Origin alone). */
+  async function agentGate(body, scope, ctx) {
+    const viaConnector = !!(ctx && typeof ctx.agentLinkId === 'string');
+    const found = viaConnector ? await getLink(ctx.agentLinkId) : await authAgent(body.key);
+    const link = isAgent(found) ? found : null;
     if (!link) return { fail: R(401, { error: 'That assistant key isn’t recognised. The member may have removed it.' }) };
     return linkGate(link, { id: link.agentId, name: agentLabel(link.name) }, scope);
   }
@@ -484,6 +560,64 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       // a device pushed between our read and our write: read again and redo it
     }
     return R(503, { error: 'Your client’s app is syncing right now — try again in a moment.' });
+  }
+
+  /** Make an assistant link. The one path both Settings → "make a key" and the
+   *  connector's Approve take, so the rules cannot differ: allowed by the
+   *  member's plan, a name, at least one permission, at most
+   *  LIMITS.agentsPerMember assistants and LIMITS.agentKeysPerDay new ones a day.
+   *  With `connector` no key is made at all — the connector issues tokens for
+   *  the link instead. Returns {status, body} and, on success, the link. */
+  async function mintAgent(h, { name: rawName, scopes: rawScopes, tz, connector = null }) {
+    if (!(await agentAllowed(h))) return R(403, { error: NOT_ON_PLAN.connect, reason: 'elite' });
+    /* Open to every member: an assistant still needs something to read, and
+       a sync code nobody has used is not yet anyone's account. */
+    if (!needElite && !(await synced(h))) return R(409, { error: 'Turn on device sync first, so the assistant has something to read.', reason: 'sync' });
+    const name = cleanText(rawName, 40);
+    if (!name) return R(400, { error: 'Name the assistant, so you can tell it apart later.' });
+    const scopes = cleanScopes(rawScopes, AGENT_SCOPE_IDS);
+    if (!scopes.length) return R(400, { error: 'Choose at least one thing the assistant can see or do.' });
+    const tooMany = R(409, { error: `You can connect up to ${LIMITS.agentsPerMember} assistants. Remove one first.`, reason: 'full' });
+    if ((Number(await redis('SCARD', KEYS.memberAgents(h))) || 0) >= LIMITS.agentsPerMember) return tooMany;
+    if (!(await hit(KEYS.quota('agent', h, day()), LIMITS.agentKeysPerDay))) return R(429, { error: 'Too many assistants connected today — try again tomorrow.' });
+    const key = connector ? null : formatCode(randomBytes(28), 'AK', [4, 4, 4, 4, 4, 4, 4]);
+    const zone = cleanTimeZone(tz);
+    const link = {
+      id: rid('l', 12), kind: 'agent', memberKey: h, agentId: rid('ag', 8), name, scopes, keyHash: key ? sha(key) : null, created: iso(),
+      ...(zone ? { tz: zone } : {}), // the member's own day, for "today" in the assistant's answers
+      ...(connector ? { connector } : {}),
+    };
+    await redis('SET', KEYS.link(link.id), JSON.stringify(link));
+    if (key) await redis('SET', KEYS.agentByKey(link.keyHash), link.id);
+    await redis('SADD', KEYS.memberAgents(h), link.id);
+    // two at once can both pass the count above; count again and undo this one if it went over
+    if ((Number(await redis('SCARD', KEYS.memberAgents(h))) || 0) > LIMITS.agentsPerMember) { await removeLink(link); return tooMany; }
+    return { status: 200, body: { agent: agentView(link), ...(key ? { key } : {}) }, link };
+  }
+
+  /** The connect page's Approve, in the browser or in the app. The same
+   *  assistant app approved again by the same member (a reconnect) gets its
+   *  permissions replaced and its old tokens revoked, rather than taking
+   *  another of the member's three places. */
+  async function approveConnectorAgent(h, { clientId, host, name, scopes, tz, via }) {
+    const by = via === 'code' ? { via: 'code' } : {}; // approved with a code on the phone, rather than on the page itself
+    const existing = (await agentsOfMember(h)).find((l) => l.connector && l.connector.clientId === clientId);
+    if (!existing) return mintAgent(h, { name, scopes, tz, connector: { clientId, host, ...by } });
+    if (!(await agentAllowed(h))) return R(403, { error: NOT_ON_PLAN.connect, reason: 'elite' });
+    const clean = cleanScopes(scopes, AGENT_SCOPE_IDS);
+    if (!clean.length) return R(400, { error: 'Choose at least one thing the assistant can see or do.' });
+    const zone = cleanTimeZone(tz);
+    // the return address can change between approvals of the same app: show the latest
+    const next = { ...existing, name: cleanText(name, 40) || existing.name, scopes: clean, ...(zone ? { tz: zone } : {}), connector: { clientId: existing.connector.clientId, host, ...by } };
+    await revokeAgentTokens(existing.id);
+    await redis('SET', KEYS.link(next.id), JSON.stringify(next));
+    /* removed while this ran: a record off the member's list grants nothing,
+       but it should not linger either */
+    if (!(await isListed(next))) {
+      await redis('DEL', KEYS.link(next.id));
+      return R(409, { error: 'That assistant was removed just now. Connect it again if you meant to.' });
+    }
+    return { status: 200, body: { agent: agentView(next), replaced: true }, link: next };
   }
 
   const todayFrom = (body) => {
@@ -580,7 +714,8 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       const h = memberKeyOf(body);
       if (!h) return R(400, { error: 'bad code' });
       const rec = await eliteRecord(h);
-      return R(200, { elite: eliteView(rec), links: await memberLinkView(await linksOfMember(h)), agents: (await agentsOfMember(h)).map(agentView) });
+      // assistantsNeedElite: whether the app should offer AI assistants without Elite (the one switch above)
+      return R(200, { elite: eliteView(rec), links: await memberLinkView(await linksOfMember(h)), agents: (await agentsOfMember(h)).map(agentView), assistantsNeedElite: needElite });
     },
     async 'member.redeem'(body) {
       const h = memberKeyOf(body);
@@ -678,22 +813,8 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
     async 'member.createAgent'(body) {
       const h = memberKeyOf(body);
       if (!h) return R(400, { error: 'bad code' });
-      if (!(await eliteActive(h))) return R(403, { error: 'Connecting an AI assistant is part of Elite.', reason: 'elite' });
-      const name = cleanText(body.name, 40);
-      if (!name) return R(400, { error: 'Name the assistant, so you can tell it apart later.' });
-      const scopes = cleanScopes(body.scopes, AGENT_SCOPE_IDS);
-      if (!scopes.length) return R(400, { error: 'Choose at least one thing the assistant can see or do.' });
-      const tooMany = R(409, { error: `You can connect up to ${LIMITS.agentsPerMember} assistants. Remove one first.` });
-      if ((Number(await redis('SCARD', KEYS.memberAgents(h))) || 0) >= LIMITS.agentsPerMember) return tooMany;
-      if (!(await hit(KEYS.quota('agent', h, day()), LIMITS.agentKeysPerDay))) return R(429, { error: 'Too many assistants connected today — try again tomorrow.' });
-      const key = formatCode(randomBytes(28), 'AK', [4, 4, 4, 4, 4, 4, 4]);
-      const link = { id: rid('l', 12), kind: 'agent', memberKey: h, agentId: rid('ag', 8), name, scopes, keyHash: sha(key), created: iso() };
-      await redis('SET', KEYS.link(link.id), JSON.stringify(link));
-      await redis('SET', KEYS.agentByKey(link.keyHash), link.id);
-      await redis('SADD', KEYS.memberAgents(h), link.id);
-      // two at once can both pass the count above; count again and undo this one if it went over
-      if ((Number(await redis('SCARD', KEYS.memberAgents(h))) || 0) > LIMITS.agentsPerMember) { await removeLink(link); return tooMany; }
-      return R(200, { agent: agentView(link), key });
+      const made = await mintAgent(h, { name: body.name, scopes: body.scopes, tz: body.tz });
+      return R(made.status, made.body);
     },
     async 'member.chat'(body) {
       const h = memberKeyOf(body);
@@ -793,17 +914,40 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
     },
 
     /* ---------- AI assistants (the key the member made is the credential) ---------- */
-    async 'agent.summary'(body) {
-      const g = await agentGate(body, null);
+    async 'agent.summary'(body, ctx) {
+      const g = await agentGate(body, null, ctx);
       if (g.fail) return g.fail;
       const over = await spendRead(g);
       if (over) return over;
       const blob = parse(await redis('GET', keysOf(g.link.memberKey).data));
-      const linkedTrainerIds = await actorIdsOf(g.link.memberKey);
+      const linkedTrainerIds = await inForceIdsOf(g.link.memberKey);
       const days = Math.min(90, Math.max(7, Math.round(num(body.days)) || 30));
       // tdee: the assistant's weight tool shows the app's own number; a trainer's summary is unchanged
       const summary = summarizeMember(blob, { scopes: g.link.scopes, trainerId: g.actor.id, linkedTrainerIds, eliteActive: true, today: todayFrom(body), days, tdee: true });
       return R(200, { assistant: { name: g.link.name, label: g.actor.name, scopes: g.link.scopes, created: g.link.created }, summary, synced: !!blob });
+    },
+
+    /* "Plan my week" (api/_week.js): planning and swapping read the member's
+       data and save nothing, so each spends a read; saving is agent.saveWeek. */
+    async 'agent.planWeek'(body, ctx) {
+      const g = await agentGate(body, null, ctx);
+      if (g.fail) return g.fail;
+      const over = await spendRead(g);
+      if (over) return over;
+      const blob = parse(await redis('GET', keysOf(g.link.memberKey).data));
+      if (!blob) return R(409, { error: 'Nothing is synced for this member yet.', reason: 'empty' });
+      const out = planWeek(blob, { scopes: g.link.scopes, linkedTrainerIds: await inForceIdsOf(g.link.memberKey) }, { answers: body.answers, start: body.start, today: todayFrom(body) });
+      return out.error ? R(400, { error: out.error }) : R(200, out.view);
+    },
+    async 'agent.swapMeal'(body, ctx) {
+      const g = await agentGate(body, null, ctx);
+      if (g.fail) return g.fail;
+      const over = await spendRead(g);
+      if (over) return over;
+      const blob = parse(await redis('GET', keysOf(g.link.memberKey).data));
+      if (!blob) return R(409, { error: 'Nothing is synced for this member yet.', reason: 'empty' });
+      const out = swapWeekMeal(blob, { scopes: g.link.scopes, linkedTrainerIds: await inForceIdsOf(g.link.memberKey) }, { token: body.week, day: body.day, meal: body.meal, prefer: body.prefer, today: todayFrom(body) });
+      return out.error ? R(400, { error: out.error }) : R(200, out.view);
     },
   };
 
@@ -931,9 +1075,50 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
   };
   for (const [name, w] of Object.entries(writes)) {
     actions[`trainer.${name}`] = async (body) => { const g = await trainerGate(body, w.scope); return g.fail ? g.fail : w.run(g, body); };
-    actions[`agent.${name}`] = async (body) => { const g = await agentGate(body, w.scope); return g.fail ? g.fail : w.run(g, body); };
+    actions[`agent.${name}`] = async (body, ctx) => { const g = await agentGate(body, w.scope, ctx); return g.fail ? g.fail : w.run(g, body); };
   }
   Object.assign(actions, {
+    /* Save a planned week, as the app's Save does (api/_week.js): assistants
+       only, with "Plan your week". The token is checked and the week rebuilt
+       from the member's data before a change is spent, then again inside the
+       compare-and-set, so what is written is the planner's week for the data
+       as it stands at that moment. */
+    async 'agent.saveWeek'(body, ctx) {
+      const g = await agentGate(body, 'plan_week', ctx);
+      if (g.fail) return g.fail;
+      const t = decodeToken(body.week);
+      if (t.error) return R(400, { error: t.error });
+      const today = todayFrom(body);
+      if (cleanStart(t.state.start, today).error) return R(400, { error: 'That week is outside the dates MacroForge plans. Plan a new week.' });
+      // rebuilding the week is the costly part, so every try spends one of the day's reads, refused or not
+      const read = await spendRead(g);
+      if (read) return read;
+      const weekCtx = { scopes: g.link.scopes, linkedTrainerIds: await inForceIdsOf(g.link.memberKey), today };
+      const blob = parse(await redis('GET', keysOf(g.link.memberKey).data));
+      if (!blob) return R(409, { error: 'Nothing is synced for this member yet.', reason: 'empty' });
+      const check = saveWeekInto(blob, weekCtx, t.state, { by: {}, idFn: () => 'x' });
+      if (check.error) return R(check.status || 409, { error: check.error });
+      /* A week whose list grows the shopping list counts as a new week, up to
+         LIMITS.weekSavesPerDay a day for this assistant, so a looping
+         assistant can't fill the synced copy with lists. A week's own list
+         comes close to the 60 items a day an assistant may add by hand (49 to
+         55 rows on four default setups, measured 12 Dec 2026), so it is not
+         counted item by item. Saving the same week again (after a swap) adds
+         no rows and isn't counted. */
+      const weekKey = KEYS.quota('tweeks', g.link.id, day());
+      const counted = check.cost.items > 0;
+      if (counted && !(await hit(weekKey, LIMITS.weekSavesPerDay))) {
+        await redis('DECR', weekKey);
+        return R(429, { error: `That’s today’s ${LIMITS.weekSavesPerDay} new weeks for this assistant. Saving a week it already saved still works; new weeks again tomorrow.` });
+      }
+      const refund = () => (counted ? redis('DECR', weekKey) : null);
+      const over = await spendWrite(g);
+      if (over) { await refund(); return over; }
+      const by = { ...byOf(g), at: iso() };
+      const res = await mutateMember(g.link.memberKey, (data) => saveWeekInto(data, weekCtx, t.state, { by, idFn: () => rid('w', 6) }));
+      if (res.status !== 200) await refund(); // nothing was saved, so nothing is counted
+      return after(g, res, 'saveWeek');
+    },
     async 'trainer.unlink'(body) {
       const t = await authTrainer(body.key);
       if (!t) return R(401, { error: 'That trainer key isn’t recognised.' });
@@ -962,5 +1147,27 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
     }
   }
 
-  return { handle, endMember, actions: Object.keys(actions) };
+  return {
+    handle, endMember, actions: Object.keys(actions),
+    /* For api/_connector.js only, in the same process: the rules above, so the
+       connector has none of its own. Nothing here is reachable from a request
+       body. */
+    connector: {
+      needElite,
+      memberKeyOf,
+      agentAllowed,
+      eliteActive,
+      approveConnectorAgent,
+      revokeAgentTokens,
+      hit,
+      agentCount: async (h) => Number(await redis('SCARD', KEYS.memberAgents(h))) || 0,
+      synced,
+      /** A live assistant link by id: still an assistant, still on the member's list. */
+      async agentLinkById(id) { const l = await getLink(id); return isAgent(l) && (await isListed(l)) ? l : null; },
+      /** A live assistant link by the AK- key a member made. */
+      async agentLinkByKey(key) { const l = await authAgent(key); return l && (await isListed(l)) ? l : null; },
+      /** Remove an assistant link, as the member's Remove does (Cancel after a phone approval). */
+      async removeAgentLink(id) { const l = await getLink(id); if (isAgent(l)) await removeLink(l); },
+    },
+  };
 }

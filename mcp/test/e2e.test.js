@@ -106,7 +106,7 @@ describe('end to end, degraded paths', () => {
     try {
       const r = await mcp.client.callTool({ name: 'macroforge_status', arguments: {} });
       expect(r.isError).toBe(true);
-      expect(r.content[0].text).toMatch(/Connect an AI assistant/);
+      expect(r.content[0].text).toMatch(/Settings → AI assistants → Other assistants \(advanced\) → Make a key/);
     } finally { await mcp.client.close(); }
   });
 
@@ -120,8 +120,8 @@ describe('end to end, degraded paths', () => {
     } finally { await mcp.client.close(); }
   });
 
-  it('a paused Elite is reported as paused, and nothing is deleted', async () => {
-    const server = await makeServer(TODAY);
+  it('with ASSISTANTS_NEED_ELITE=true, a paused Elite is reported as paused, and nothing is deleted', async () => {
+    const server = await makeServer(TODAY, { env: { ASSISTANTS_NEED_ELITE: 'true' } });
     const { key } = await server.connect(['see_food']);
     await server.act('admin.setElite', { token: 'made-up-admin-token', eliteCode: server.eliteCode, active: false });
     const web = await listen(server);

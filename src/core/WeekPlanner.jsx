@@ -18,19 +18,16 @@ import { slotsOf } from '../lib/reminders';
 import { trackOnce } from '../lib/track';
 import {
   buildWeek, swapMeal, budgetLine, plateFacts, lastWeekIds, materialize, toPlanEntries, toGroceryRows,
-  PRIORITIES, APPLIANCES, NEVER_GROUPS, DEFAULT_KITCHEN, AISLES, WEEK_FOODS,
+  PRIORITIES, APPLIANCES, NEVER_GROUPS, DEFAULT_KITCHEN, AISLES, WEEK_FOODS, FALLBACK_GOALS, shopName,
 } from '../lib/week';
 import { RECIPE_BY_ID } from '../lib/week-recipes';
 import { foodNamed } from '../lib/week-foods';
 
 const BUDGETS = [75, 100, 125, 150];
-/** When no targets are set yet: a plain 2,000 kcal day, said out loud. */
-const FALLBACK_GOALS = { protein: 125, carbs: 225, fat: 67 };
 const TAG_LABEL = { protein: 'High protein', quick: 'Quick', budget: 'Budget', plant: 'Plant-forward', comfort: 'Comfort' };
 
 const money = (n) => `$${(Math.round(n * 10) / 10).toFixed(2)}`;
 const halves = (n) => { const r = Math.round(n * 2) / 2; const w = Math.floor(r); return r % 1 ? `${w ? w : ''}½` : String(w); };
-const shopName = (name) => String(name).replace(/ \((cooked)\)$/i, '');
 const toggle = (arr, v) => (arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]);
 const goalsOk = (g) => calsFrom(g?.protein, g?.carbs, g?.fat) > 0;
 

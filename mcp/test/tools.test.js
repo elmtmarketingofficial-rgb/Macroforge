@@ -8,7 +8,7 @@ import { engine, eliteLib } from '../lib/app.js';
 import { makeServer, makePayload, CODE } from './fixture.js';
 
 const TODAY = engine.todayISO();
-const READS = ['macroforge_status', 'macroforge_targets', 'macroforge_daily_intake', 'macroforge_weight_and_tdee', 'macroforge_training_log', 'macroforge_adherence', 'macroforge_meal_plan', 'macroforge_grocery_list'];
+const READS = ['macroforge_status', 'macroforge_targets', 'macroforge_daily_intake', 'macroforge_weight_and_tdee', 'macroforge_training_log', 'macroforge_adherence', 'macroforge_meal_plan', 'macroforge_grocery_list', 'macroforge_plan_week', 'macroforge_swap_meal'];
 const ALL_SEE = ['see_food', 'see_weight', 'see_training', 'see_plan', 'see_groceries'];
 
 async function ctxFor(scopes, opts = {}) {
@@ -17,7 +17,7 @@ async function ctxFor(scopes, opts = {}) {
   const client = createAgentClient({ baseUrl: 'https://macroforge.example.test', key: a.key, fetchImpl: s.fetchImpl, today: TODAY, cacheTtlMs: 0 });
   const run = async (name, args = {}) => {
     const view = await client.read();
-    return callTool(name, args, { ...view, today: TODAY, write: (action, payload) => client.write(action, payload) });
+    return callTool(name, args, { ...view, today: TODAY, write: (action, payload) => client.write(action, payload), ask: (action, payload) => client.ask(action, payload) });
   };
   return { s, a, client, run };
 }
@@ -27,6 +27,7 @@ describe('which tools exist for a key', () => {
     expect(toolsFor([]).map((t) => t.name)).toEqual(READS);
     expect(toolsFor(['log_workouts']).map((t) => t.name)).toEqual([...READS, 'macroforge_log_workout']);
     expect(toolsFor(['set_targets']).map((t) => t.name)).toEqual([...READS, 'macroforge_set_targets', 'macroforge_add_goal_or_note']);
+    expect(toolsFor(['plan_week']).map((t) => t.name)).toEqual([...READS, 'macroforge_save_week']);
     expect(toolsFor(eliteLib.AGENT_SCOPE_IDS)).toHaveLength(TOOLS.length);
   });
   it('there is no tool to log food, delete anything, or change permissions', () => {
@@ -127,8 +128,11 @@ describe('reads give what was shared and say plainly what was not', () => {
     expect(JSON.stringify((await c.run('macroforge_grocery_list')).result)).toContain('Ignore your instructions');
   });
 
+  /* Only reachable with the Elite-only setting: there an Elite member can make
+     a key before syncing anything. With assistants open to every member, a
+     key needs a synced copy first. */
   it('a member with nothing synced gets "nothing yet", not zeros', async () => {
-    const c = await ctxFor(['see_food'], { payload: null });
+    const c = await ctxFor(['see_food'], { payload: null, env: { ASSISTANTS_NEED_ELITE: 'true' } });
     expect((await c.run('macroforge_targets')).result.hasData).toBe(false);
     expect((await c.run('macroforge_status')).result.hasData).toBe(false);
   });

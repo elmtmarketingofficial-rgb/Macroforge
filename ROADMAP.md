@@ -323,6 +323,7 @@ outside this file and need someone with edit rights on them:
    before that keep their `devices` hashes (IP and browser) and `last` until
    then, which for most is never. A one-off scrub of `mf:invites` would end
    it; it writes to production data, so it is Ethan's to approve. *Raised 12 Dec.*
+   **Approved by Ethan 12 Dec ("yes to both"):** scrub once this ships.
 11. ~~**A secret of its own for hashing addresses and signing unsubscribe
    links.**~~ **Resolved 12 Dec without a new variable** (the engineering
    lead's brief):
@@ -367,6 +368,17 @@ merged and deployed: check `git log main` before saying so.
   record `mf:eliteredeemed:*` keeps the member's code hash after the synced
   copy is deleted, and `trainer.create` stores an unsalted hash of the
   caller's address for two days. Both are in `api/_elite-core.js`.
+
+**Merged with `feat/hosted-connector` on 13 Dec 2026** (branch
+`release/connector-privacy`). That branch's own open question, numbered 8
+there, is settled and kept here as 13:
+
+13. ~~**The plugin-directory demo account, the deploy and the application.**~~
+   **Settled 12 Dec.** Ethan: "apply for the ChatGPT directory too". The
+   engineering lead makes the reviewers' demo account (a sync code holding
+   made-up sample data only, never a real member's), deploys after review,
+   and prepares the submission. Ethan presses the final Submit, because its
+   policy attestations are made in his name. *Raised 12 Dec 2026.*
 
 ## "Plan my week for me" — decided 12 Dec 2026
 
@@ -512,7 +524,9 @@ out":**
   a phone notification to devices with notifications on: at most one per
   10 minutes, saying "Your trainer added …". The lock screen never shows a
   typed name, food, number or note.
-- **AI assistants (Stage 3).** Settings → Elite → "Connect an AI assistant"
+- **AI assistants (Stage 3).** *(Moved 12 Dec 2026 to Settings → AI
+  assistants and opened to every member; see the hosted-connector entry
+  below.)* Settings → Elite → "Connect an AI assistant"
   makes an `AK-` key; the member ticks what it can see and change, and
   changes default to off. The MCP server in `mcp/` (merged from
   `feat/mcp-server`) now uses that key instead of the sync code. It works
@@ -541,6 +555,68 @@ out":**
   scope, his words).
 - **Not yet seen live:** a real phone notification (none of the test
   accounts had notifications on).
+
+### AI assistants: the hosted connector — decided 12 Dec 2026
+
+Ethan, 12 Dec 2026, on what connecting an assistant took (an `AK-` key, the
+whole repo, Node 22.18+, and hand-editing Claude Desktop's JSON file):
+*"That's not very practical. How in the world are my customers supposed to be
+able to do this if they have to have this certain thing in order to connect
+their agent?"*
+
+**Decision: the hosted connector is the member route; the stdio server in
+`mcp/` is the advanced route.** A member pastes `https://macroforge.club/mcp`
+into Claude (Customize → Connectors → Add custom connector) or ChatGPT, a
+MacroForge page opens ("Let Claude see and do:"), they tick what it may see
+and change (all off to start) and approve. No key, no install, no file to
+edit. Built on branch `feat/hosted-connector`; not deployed. What was built,
+every check and what was not checked: `CONNECTOR-VERIFY.md`.
+
+**Who may connect — Ethan's decision, 12 Dec 2026: "Every member", not
+"Elite only".** He chose it after being told that OpenAI bans upgrade pitches
+inside ChatGPT and that Elite cannot be bought yet. AI assistants (the
+connector and `AK-` keys alike) are open to every member with a synced copy,
+free. Trainer links and the coach chat stay Elite. Every other limit stays:
+3 assistants per member, 500 reads a day per assistant, 60 changes a day per
+assistant (the same cap as a trainer link), changes stop once the synced copy
+is 60% full. The rule is one setting, `ASSISTANTS_NEED_ELITE`: unset is
+"every member"; `true` puts assistants back behind Elite without a rebuild
+(and pausing Elite then pauses them).
+
+- **Where it lives in the app:** Settings → **AI assistants** (its own row,
+  no longer under Elite). It leads with "Connect Claude or ChatGPT": the link,
+  a Copy button and three steps for each. "Approve a connection" takes the
+  short code a computer without MacroForge shows. The `AK-` key flow is under
+  "Other assistants (advanced)".
+- **Accounts:** none. A browser that already holds the member's sync code
+  approves on the spot. Otherwise the page offers **Approve on my phone** (an
+  8-character code entered in the app) or **Sign in with your sync code**
+  (typed on MacroForge's own page, sent in a POST body only, never in a URL,
+  not saved, rate-limited).
+- **Same credential model as a key:** approval mints an assistant link
+  through the same code (`mintAgent`): same scopes, cap, limits and
+  "<name> (AI assistant)" label. Removing it in the app, or deleting the
+  synced copy, stops its tokens at once.
+- **No new function:** `vercel.json` rewrites `/mcp`, `/oauth/*` and the
+  `/.well-known/*` documents into `api/elite.js`. Still 12 of 12.
+- **ChatGPT reach (OpenAI's help page, read 12 Dec 2026):** members can add a
+  custom server themselves only on ChatGPT Business, Enterprise and Edu, on
+  the web. Free, Plus and Pro members reach MacroForge only once it is listed
+  in ChatGPT's plugin directory. Application notes, not yet submitted:
+  `PLUGIN-SUBMISSION.md`.
+- **"Plan my week" is part of the connector. Ethan, 12 Dec 2026: *"don't
+  forget about whipp.app"*.** The week planner works from Claude and ChatGPT
+  through the same connector: `macroforge_plan_week` and
+  `macroforge_swap_meal` plan and swap and save nothing;
+  `macroforge_save_week` does exactly what the Plan tab's Save does, behind
+  its own permission, "Plan your week — replace planned meals for those days
+  and add the shopping list" (off to start, like every permission). It is the
+  app's own planner, compiled for the server from `src/lib/week*.ts` by
+  `npm run compile:week` (a test fails if the copy and the source differ).
+  Foods the member never wants always apply; their other planner answers are
+  used only with "Plan your week"; a saved week's items count toward the
+  assistant's 60 shopping items a day. Built on the same branch; not deployed.
+- **Not decided:** see Open questions 8.
 
 ---
 

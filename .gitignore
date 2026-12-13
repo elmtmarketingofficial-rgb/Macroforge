@@ -19,3 +19,7 @@ elite-screens/
 
 # screenshots from test/browser/privacy-walkthrough.mjs
 privacy-screens/
+# local scratch scripts (never committed)
+.scratch/
+# screenshots from test/browser/connector-walkthrough.mjs
+connector-screens/

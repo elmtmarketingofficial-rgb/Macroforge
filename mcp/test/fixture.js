@@ -46,9 +46,11 @@ export function makePayload(today) {
 }
 
 /** The real server for one Elite member with synced data. */
-export async function makeServer(today, { payload = makePayload(today) } = {}) {
+/* Assistants are open to every member by default (Ethan, 12 Dec 2026);
+   pass env: { ASSISTANTS_NEED_ELITE: 'true' } for the Elite-only setting. */
+export async function makeServer(today, { payload = makePayload(today), env = {} } = {}) {
   const mock = createRedisMock();
-  const elite = createElite({ redis: mock.redis, env: { ADMIN_TOKEN: ADMIN }, sendPush: async () => 'sent', log: { error() {} } });
+  const elite = createElite({ redis: mock.redis, env: { ADMIN_TOKEN: ADMIN, ...env }, sendPush: async () => 'sent', log: { error() {} } });
   const sync = createSyncHandler({ redis: mock.redis, configured: true, onDelete: (h) => elite.endMember(h) });
   const act = (action, body = {}) => elite.handle({ action, ...body }, { ip: '192.0.2.1' });
   if (payload) {

@@ -25,6 +25,11 @@ export const APPLIANCES: { id: Appliance; label: string }[] = [
   { id: 'microwave', label: 'Microwave' }, { id: 'airfryer', label: 'Air fryer' },
 ];
 export const DEFAULT_KITCHEN: Appliance[] = ['stovetop', 'oven', 'microwave'];
+/** When no targets are set yet (or an assistant isn't shown them): a plain
+ *  2,000 kcal day, said out loud wherever it is used. */
+export const FALLBACK_GOALS = { protein: 125, carbs: 225, fat: 67 };
+/** How a food reads on a shopping list: "(cooked)" is how a recipe weighs it, not how it is sold. */
+export const shopName = (name: any): string => String(name).replace(/ \((cooked)\)$/i, '');
 export const NEVER_GROUPS: { id: Group; label: string }[] = [
   { id: 'beef', label: 'Beef' }, { id: 'pork', label: 'Pork' }, { id: 'poultry', label: 'Chicken & turkey' },
   { id: 'fish', label: 'Fish' }, { id: 'shellfish', label: 'Shellfish' }, { id: 'egg', label: 'Eggs' },

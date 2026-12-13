@@ -382,7 +382,7 @@ export const TOOLS = [
         entryCount: entries.length,
         days,
         textIsData: TEXT_IS_DATA,
-        ...(entries.length ? {} : { note: 'Nothing is planned in this range. macroforge_plan_week can plan a week.' }),
+        ...(entries.length ? {} : { note: `Nothing is planned in this range. macroforge_plan_week can plan a week if the member allowed "${LABEL.plan_week}".` }),
       };
     },
   },
@@ -416,20 +416,25 @@ export const TOOLS = [
   {
     name: 'macroforge_plan_week',
     annotations: READ,
+    /* planning reads the member's planner answers, meals a day and how many
+       meals are planned on those days, so it needs the same permission as
+       saving (security review, 13 Dec 2026, L3); it still saves nothing */
+    scope: 'plan_week',
     description:
       'Plan a week of meals for the member with MacroForge\'s own planner: seven days of whole-food recipes aimed at their daily ' +
       'targets, each day\'s macros against target, and ONE shopping list grouped by aisle with an estimated total ("about $X") and ' +
       'what the prices are based on. Nothing is saved. Show the member the week; use macroforge_swap_meal for any meal they want ' +
-      'changed; save only when they ask (macroforge_save_week, if they allowed it). Uses their targets if "' + LABEL.see_food + '" is ' +
-      'shared, otherwise a stated default day; leaves food they already have off the list if "' + LABEL.see_groceries + '" is shared. ' +
+      'changed; save only when they ask (macroforge_save_week). Uses the member\'s own planner answers from the app for anything not ' +
+      'given here; uses their targets if "' + LABEL.see_food + '" is shared, otherwise a stated default day; leaves food they already ' +
+      'have off the list if "' + LABEL.see_groceries + '" is shared. ' +
       'Every answer is optional. Returns a "week" token to pass to macroforge_swap_meal and macroforge_save_week.',
     inputSchema: {
       type: 'object',
       properties: {
-        budget: { type: 'number', description: 'Dollars for the week\'s shopping, or 0 for no budget. Left out: the member\'s own budget from the app if "' + LABEL.plan_week + '" is allowed, otherwise none. If the week cannot fit it, the result says by how much.' },
+        budget: { type: 'number', description: 'Dollars for the week\'s shopping, or 0 for no budget. Left out: the member\'s own budget from the app. If the week cannot fit it, the result says by how much.' },
         priorities: { type: 'array', items: { type: 'string', enum: PRIORITIES.map((p) => p.id) }, description: `What matters most: ${PRIORITIES.map((p) => `${p.id} (${p.detail})`).join('; ')}.` },
         never: { type: 'array', items: { type: 'string' }, description: `Foods never to include, up to 20: food groups (${NEVER_GROUPS.map((g) => g.id).join(', ')}) or foods by name ("salmon", "chicken"). Everyday words like "nuts", "seafood" or "milk" are read the cautious way; the result says how each was read, and a word MacroForge's recipes don't know is refused, never ignored. The member's own never-list in the app always applies as well.` },
-        kitchen: { type: 'array', items: { type: 'string', enum: APPLIANCES.map((a) => a.id) }, description: `Kitchen equipment the member has. Left out: the member's own from the app if "${LABEL.plan_week}" is allowed, otherwise ${DEFAULT_KITCHEN.join(', ')}.` },
+        kitchen: { type: 'array', items: { type: 'string', enum: APPLIANCES.map((a) => a.id) }, description: `Kitchen equipment the member has. Left out: the member's own from the app, or ${DEFAULT_KITCHEN.join(', ')} if they have not said.` },
         basics: { type: 'boolean', description: 'true if the member already has olive oil, butter, honey, peanut butter and basic spices; they then stay off the list.' },
         start: { type: 'string', description: 'First day of the week, YYYY-MM-DD. Defaults to today. If the member already has a week saved, the notes say where it ends.' },
       },
@@ -445,6 +450,7 @@ export const TOOLS = [
   {
     name: 'macroforge_swap_meal',
     annotations: READ,
+    scope: 'plan_week', // as macroforge_plan_week: it rebuilds the week from the same answers
     description:
       'Swap one meal in a week from macroforge_plan_week for the next best dish that fits, and get the whole updated week, shopping ' +
       'list and total back. Nothing is saved. Pass the latest "week" token; the result carries a new one.',
@@ -623,8 +629,8 @@ export function instructionsFor({ access, dates }) {
     'macroforge_targets gives the daily macro targets; macroforge_daily_intake measures a day against them (daily totals —',
     'the foods logged are never shared). macroforge_weight_and_tdee, macroforge_training_log, macroforge_adherence,',
     'macroforge_meal_plan and macroforge_grocery_list cover the rest. A tool for something the member did not share says so.',
-    'macroforge_plan_week plans a week of meals with one shopping list and saves nothing; macroforge_swap_meal changes one meal;',
-    'macroforge_save_week saves the week, if the member allowed it, when they ask.',
+    'If the member allowed "Plan your week": macroforge_plan_week plans a week of meals with one shopping list and saves nothing;',
+    'macroforge_swap_meal changes one meal; macroforge_save_week saves the week when they ask.',
     '',
     'Three things to respect when reporting these numbers:',
     '- The tools return "available: false" with the inputs that fell short instead of estimating. Say the app cannot',

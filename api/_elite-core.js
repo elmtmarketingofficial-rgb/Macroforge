@@ -50,10 +50,14 @@
      mf:oauth:rt:<sha>         a refresh token {linkId, clientId, exp}; spent on use
      mf:oauth:rtused:<sha>     a spent refresh token, so a replay is noticed
      mf:oauth:tl:<linkId>      set of every token key issued for one assistant link
+     mf:oauth:gen:<linkId>     how many times that link's tokens were revoked; a token
+                               carries the number it was issued under and dies when it changes
+     mf:oauth:conftry:<sha>    wrong confirmation numbers typed on one connect page
    An assistant made through the connector is an ordinary assistant link (kind
    'agent') with a `connector` field and no key; removing it removes its tokens. */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { CODE_RE, MAX_BYTES, syncKeyOf, keysOf, CAS_LUA } from './_sync-core.js';
+import { subkey } from './_admin.js';
 import {
   cleanScopes, LIMITS, normTrainerCode, normEliteCode, normTrainerKey, normAgentKey, agentLabel, formatCode, cleanText,
   sanitizeWorkout, sanitizeGroceryItem, sanitizeAssignment, summarizeMember, isIsoDate, addDaysIso, AGENT_SCOPE_IDS,
@@ -91,6 +95,8 @@ export const KEYS = {
   oauthRefreshUsed: (s) => `mf:oauth:rtused:${s}`,
   oauthTokensOf: (linkId) => `mf:oauth:tl:${linkId}`,
   oauthClaim: (s) => `mf:oauth:claim:${s}`, // set once by whichever approval or refusal of a request comes first
+  oauthGen: (linkId) => `mf:oauth:gen:${linkId}`,
+  oauthConfirmTries: (s) => `mf:oauth:conftry:${s}`,
 };
 
 /** What a member, an assistant or the connect page is told when AI assistants
@@ -138,8 +144,11 @@ export const PUSH_TEXT = {
  *  IPv6 address by its /64 (the first four groups). One connection is
  *  normally handed a whole /64, so counting single IPv6 addresses would let one
  *  person use up the day's global allowance. An IPv4-mapped IPv6 address is its
- *  IPv4 address. Anything unparseable is counted as written. */
-export function addressBucket(ip) {
+ *  IPv4 address. Anything unparseable is counted as written. `v6Prefix` 48
+ *  counts by the first three groups instead: a site is commonly given a /48 or
+ *  a /56, so a /64 limit is 256 or 65,536 limits to whoever holds one. */
+export function addressBucket(ip, v6Prefix = 64) {
+  const groups = v6Prefix === 48 ? 3 : 4;
   const s = String(ip || '').trim().toLowerCase().split('%')[0];
   const v4 = /^(?:::ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/.exec(s);
   if (v4) return v4[1];
@@ -152,8 +161,16 @@ export function addressBucket(ip) {
   const fill = halves.length === 2 ? 8 - head.length - tail.length : 0;
   const all = [...head, ...Array(Math.max(0, fill)).fill('0'), ...tail];
   if (fill < 0 || all.length !== 8 || !all.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return s;
-  return `${all.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':')}::/64`;
+  return `${all.slice(0, groups).map((g) => parseInt(g, 16).toString(16)).join(':')}::/${groups * 16}`;
 }
+
+/* A short-lived counter keyed by a caller's address never holds the address,
+   nor a plain hash of it (every IPv4 address can be hashed and looked up in
+   minutes). It holds a hash of the address bucket, the day, what it counts
+   and a server secret: the "iphash" key derived from ADMIN_TOKEN
+   (api/_admin.js), the one api/photo.js uses. Without ADMIN_TOKEN (local
+   runs, previews) a random secret per server instance stands in. */
+const FALLBACK_IP_SALT = randomBytes(16).toString('hex');
 
 const sha = (s) => createHash('sha256').update(String(s)).digest('hex');
 const R = (status, body) => ({ status, body });
@@ -288,6 +305,10 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
     if (n === 1) await redis('EXPIRE', key, TWO_DAYS);
     return n <= cap;
   };
+  const ipSalt = subkey('iphash', env && env.ADMIN_TOKEN) || FALLBACK_IP_SALT;
+  /** Who a per-address counter counts: a keyed hash of the address bucket and
+   *  the day (see FALLBACK_IP_SALT above), never the address. */
+  const addressKeyOf = (ip, purpose, v6Prefix = 64) => sha(`${purpose}|${day()}|${addressBucket(ip || 'unknown', v6Prefix)}|${ipSalt}`).slice(0, 16);
 
   const adminOk = (token) => {
     const want = env.ADMIN_TOKEN;
@@ -332,10 +353,19 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
   /* The record goes last: once the pair key and the set entry are gone, the
      update script refuses to write it back, so nothing can bring it back after
      this finishes. */
+  /** How many times this link's tokens have been revoked. A token records the
+   *  number it was issued under; any other number means it was revoked. */
+  const tokenGeneration = async (linkId) => Number(await redis('GET', KEYS.oauthGen(linkId))) || 0;
   /** Every access and refresh token the connector issued for one assistant.
    *  The tokens are already useless once the link is off the member's list
-   *  (every request checks); this removes the records too. */
+   *  (every request checks); this removes the records too. The generation
+   *  goes up first: a token being written at this moment by a request that
+   *  started before (two refreshes at once, one of them a replay) carries the
+   *  old number, so it is dead even though this removal cannot see it. It
+   *  lives as long as the longest token it guards. */
   const revokeAgentTokens = async (linkId) => {
+    await redis('INCR', KEYS.oauthGen(linkId));
+    await redis('EXPIRE', KEYS.oauthGen(linkId), 60 * 86400);
     const keys = (await redis('SMEMBERS', KEYS.oauthTokensOf(linkId))) || [];
     // only token records belong in this set; anything else is left alone. One
     // DEL for all of them, so a long list cannot turn removal into a timeout.
@@ -452,6 +482,27 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
     await redis('DEL', KEYS.memberAgents(h));
     await dropMemberSubs(h);
     await redis('DEL', KEYS.elite(h));
+    await forgetRedeemer(h);
+  }
+
+  /** The record that an Elite code was used names who used it (the hash of
+   *  their sync code). Once their synced copy is deleted it keeps only when
+   *  and for how long, with nothing that leads back to them; the admin list
+   *  shows it as ended. Found through the set of minted codes, as the admin
+   *  list finds them (never a key scan); member.redeem adds every code it
+   *  spends to that set. */
+  async function forgetRedeemer(h) {
+    const ids = ((await redis('SMEMBERS', KEYS.eliteCodes)) || []).filter((id) => typeof id === 'string');
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      const recs = (await redis('MGET', ...chunk.map(KEYS.eliteRedeemed))).map(parse);
+      for (let j = 0; j < chunk.length; j++) {
+        const r = recs[j];
+        if (!r || r.h !== h) continue;
+        const { h: _who, ...rest } = r;
+        await redis('SET', KEYS.eliteRedeemed(chunk[j]), JSON.stringify({ ...rest, ended: iso() }));
+      }
+    }
   }
 
   async function deleteTrainer(t) {
@@ -592,23 +643,33 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
     await redis('SADD', KEYS.memberAgents(h), link.id);
     // two at once can both pass the count above; count again and undo this one if it went over
     if ((Number(await redis('SCARD', KEYS.memberAgents(h))) || 0) > LIMITS.agentsPerMember) { await removeLink(link); return tooMany; }
-    return { status: 200, body: { agent: agentView(link), ...(key ? { key } : {}) }, link };
+    // created: this call made the link, so undoing this call may remove it
+    return { status: 200, body: { agent: agentView(link), ...(key ? { key } : {}) }, link, created: true };
   }
 
-  /** The connect page's Approve, in the browser or in the app. The same
-   *  assistant app approved again by the same member (a reconnect) gets its
-   *  permissions replaced and its old tokens revoked, rather than taking
-   *  another of the member's three places. */
+  /** The connect page's Approve, in the browser or in the app.
+   *
+   *  Approved on the page itself (this browser's sync code, or one typed
+   *  there): the same assistant app approved again by the same member (a
+   *  reconnect) gets its permissions replaced and its old tokens revoked,
+   *  rather than taking another of the member's three places. The way back
+   *  goes through the app's own registered return address, so only that app
+   *  can use what this approves.
+   *
+   *  Approved with a code on the phone (`via: 'code'`): always a new link.
+   *  Nothing proves who holds the page showing the code, and a client id can
+   *  be shared, so an approval there must never take over, change or cut off
+   *  an assistant the member already has. */
   async function approveConnectorAgent(h, { clientId, host, name, scopes, tz, via }) {
-    const by = via === 'code' ? { via: 'code' } : {}; // approved with a code on the phone, rather than on the page itself
+    if (via === 'code') return mintAgent(h, { name, scopes, tz, connector: { clientId, host, via: 'code' } });
     const existing = (await agentsOfMember(h)).find((l) => l.connector && l.connector.clientId === clientId);
-    if (!existing) return mintAgent(h, { name, scopes, tz, connector: { clientId, host, ...by } });
+    if (!existing) return mintAgent(h, { name, scopes, tz, connector: { clientId, host } });
     if (!(await agentAllowed(h))) return R(403, { error: NOT_ON_PLAN.connect, reason: 'elite' });
     const clean = cleanScopes(scopes, AGENT_SCOPE_IDS);
     if (!clean.length) return R(400, { error: 'Choose at least one thing the assistant can see or do.' });
     const zone = cleanTimeZone(tz);
     // the return address can change between approvals of the same app: show the latest
-    const next = { ...existing, name: cleanText(name, 40) || existing.name, scopes: clean, ...(zone ? { tz: zone } : {}), connector: { clientId: existing.connector.clientId, host, ...by } };
+    const next = { ...existing, name: cleanText(name, 40) || existing.name, scopes: clean, ...(zone ? { tz: zone } : {}), connector: { clientId: existing.connector.clientId, host } };
     await revokeAgentTokens(existing.id);
     await redis('SET', KEYS.link(next.id), JSON.stringify(next));
     /* removed while this ran: a record off the member's list grants nothing,
@@ -617,7 +678,8 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       await redis('DEL', KEYS.link(next.id));
       return R(409, { error: 'That assistant was removed just now. Connect it again if you meant to.' });
     }
-    return { status: 200, body: { agent: agentView(next), replaced: true }, link: next };
+    // created: false — the member had this link before; undoing this approval must never remove it
+    return { status: 200, body: { agent: agentView(next), replaced: true }, link: next, created: false };
   }
 
   const todayFrom = (body) => {
@@ -739,6 +801,8 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       const rec = { since: (prev && prev.since) || iso(), until, code: s.slice(0, 8) };
       await redis('SET', KEYS.elite(h), JSON.stringify(rec));
       await redis('SET', KEYS.eliteRedeemed(s), JSON.stringify({ h, at: iso(), minted: minted.minted || null, days: minted.days || null }));
+      // so deleting the synced copy finds this record (forgetRedeemer), even for a code minted before the set existed
+      await redis('SADD', KEYS.eliteCodes, s);
       return R(200, { elite: eliteView(rec) });
     },
     async 'member.lookupTrainer'(body) {
@@ -871,7 +935,7 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
     async 'trainer.create'(body, ctx) {
       const name = cleanText(body.name, 40);
       if (!name) return R(400, { error: 'Add the name your clients know you by.' });
-      const who = sha(addressBucket(ctx.ip || 'unknown')).slice(0, 16);
+      const who = addressKeyOf(ctx && ctx.ip, 'tcreate'); // a keyed hash, never the address or a plain hash of it
       if (!(await hit(KEYS.quota('tcreate', who, day()), LIMITS.trainerAccountsPerDayPerIp))) return R(429, { error: 'Too many trainer accounts made from here today.' });
       // and across everyone, so changing address doesn't make the per-address limit endless
       if (!(await hit(KEYS.quota('tcreate', 'all', day()), LIMITS.trainerAccountsPerDay))) return R(429, { error: 'MacroForge has made as many trainer accounts as it can today. Try again tomorrow.' });
@@ -929,8 +993,13 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
 
     /* "Plan my week" (api/_week.js): planning and swapping read the member's
        data and save nothing, so each spends a read; saving is agent.saveWeek. */
+    /* Planning reads the member's planner answers (foods they never eat,
+       budget, priorities, kitchen), their meals a day and how many meals are
+       already planned on those days, so it needs "Plan your week" just as
+       saving does: without it the assistant was told none of their data would
+       be readable (security review, 13 Dec 2026, L3). */
     async 'agent.planWeek'(body, ctx) {
-      const g = await agentGate(body, null, ctx);
+      const g = await agentGate(body, 'plan_week', ctx);
       if (g.fail) return g.fail;
       const over = await spendRead(g);
       if (over) return over;
@@ -940,7 +1009,7 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       return out.error ? R(400, { error: out.error }) : R(200, out.view);
     },
     async 'agent.swapMeal'(body, ctx) {
-      const g = await agentGate(body, null, ctx);
+      const g = await agentGate(body, 'plan_week', ctx);
       if (g.fail) return g.fail;
       const over = await spendRead(g);
       if (over) return over;
@@ -1159,6 +1228,8 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       eliteActive,
       approveConnectorAgent,
       revokeAgentTokens,
+      tokenGeneration,
+      addressKeyOf,
       hit,
       agentCount: async (h) => Number(await redis('SCARD', KEYS.memberAgents(h))) || 0,
       synced,
@@ -1166,7 +1237,7 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       async agentLinkById(id) { const l = await getLink(id); return isAgent(l) && (await isListed(l)) ? l : null; },
       /** A live assistant link by the AK- key a member made. */
       async agentLinkByKey(key) { const l = await authAgent(key); return l && (await isListed(l)) ? l : null; },
-      /** Remove an assistant link, as the member's Remove does (Cancel after a phone approval). */
+      /** Remove an assistant link, as the member's Remove does (an approval undone after an error). */
       async removeAgentLink(id) { const l = await getLink(id); if (isAgent(l)) await removeLink(l); },
     },
   };

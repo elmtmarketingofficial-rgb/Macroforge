@@ -364,10 +364,17 @@ merged and deployed: check `git log main` before saying so.
   `requireAdmin` calls, `api/_admin.js`). Remove it on the same timing as
   `?code=`. `api/broadcast.js` already refuses it (no copy of the app calls
   it): use the header, or the token in a POST body.
-- **Left for the hosted-connector branch** (its files): the Elite redeem
+- ~~**Left for the hosted-connector branch** (its files): the Elite redeem
   record `mf:eliteredeemed:*` keeps the member's code hash after the synced
   copy is deleted, and `trainer.create` stores an unsalted hash of the
-  caller's address for two days. Both are in `api/_elite-core.js`.
+  caller's address for two days. Both are in `api/_elite-core.js`.~~
+  **Done 13 Dec 2026** on `release/connector-privacy`, not deployed:
+  deleting the synced copy now strips the member from every redeem record it
+  finds through the minted-codes set (a code redeemed before then and minted
+  before that set existed, on 7 Dec, is not found); `trainer.create` and
+  every connector counter use a keyed hash of the address (`subkey('iphash')`
+  and the day); and an Elite redeem answer that arrives after "Clear this
+  device" writes nothing back (`redeemElite` in `src/lib/elite.js`).
 
 **Merged with `feat/hosted-connector` on 13 Dec 2026** (branch
 `release/connector-privacy`). That branch's own open question, numbered 8
@@ -581,7 +588,9 @@ free. Trainer links and the coach chat stay Elite. Every other limit stays:
 assistant (the same cap as a trainer link), changes stop once the synced copy
 is 60% full. The rule is one setting, `ASSISTANTS_NEED_ELITE`: unset is
 "every member"; `true` puts assistants back behind Elite without a rebuild
-(and pausing Elite then pauses them).
+(and pausing Elite then pauses them). With it unset, a lapsed or paused Elite
+no longer pauses a member's assistants; it pauses trainer links and the coach
+chat only.
 
 - **Where it lives in the app:** Settings → **AI assistants** (its own row,
   no longer under Elite). It leads with "Connect Claude or ChatGPT": the link,
@@ -590,7 +599,10 @@ is 60% full. The rule is one setting, `ASSISTANTS_NEED_ELITE`: unset is
   "Other assistants (advanced)".
 - **Accounts:** none. A browser that already holds the member's sync code
   approves on the spot. Otherwise the page offers **Approve on my phone** (an
-  8-character code entered in the app) or **Sign in with your sync code**
+  8-character code entered in the app; the phone says roughly where the page
+  was opened, and after Approve shows a six-digit number that must be typed
+  on the page before anything connects — security review, 13 Dec 2026) or
+  **Sign in with your sync code**
   (typed on MacroForge's own page, sent in a POST body only, never in a URL,
   not saved, rate-limited).
 - **Same credential model as a key:** approval mints an assistant link
@@ -608,14 +620,15 @@ is 60% full. The rule is one setting, `ASSISTANTS_NEED_ELITE`: unset is
   forget about whipp.app"*.** The week planner works from Claude and ChatGPT
   through the same connector: `macroforge_plan_week` and
   `macroforge_swap_meal` plan and swap and save nothing;
-  `macroforge_save_week` does exactly what the Plan tab's Save does, behind
-  its own permission, "Plan your week — replace planned meals for those days
-  and add the shopping list" (off to start, like every permission). It is the
+  `macroforge_save_week` does exactly what the Plan tab's Save does. All
+  three need their own permission, "Plan your week" (off to start, like
+  every permission), which says it uses the member's planner answers to plan
+  and can replace planned meals and add the shopping list: since the
+  security review of 13 Dec 2026, planning reads those answers only with it. It is the
   app's own planner, compiled for the server from `src/lib/week*.ts` by
   `npm run compile:week` (a test fails if the copy and the source differ).
-  Foods the member never wants always apply; their other planner answers are
-  used only with "Plan your week"; a saved week's items count toward the
-  assistant's 60 shopping items a day. Built on the same branch; not deployed.
+  Foods the member never wants always apply; a saved week's items count
+  toward the assistant's 60 shopping items a day. Built on the same branch; not deployed.
 - **Not decided:** see Open questions 8.
 
 ---

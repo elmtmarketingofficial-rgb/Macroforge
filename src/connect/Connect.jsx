@@ -8,7 +8,10 @@
    IndexedDB on this origin), or — when this browser has none — either
    approving on the phone with a short code, or typing the sync code here. A
    typed code is kept in this page's memory only and sent in POST bodies to
-   /api/elite; it is never put in a URL, never stored, never logged.
+   /api/elite; it is never put in a URL, never stored, never logged. An
+   approval on the phone finishes only when the six-digit number the phone
+   then shows is typed on this page, so a page someone else opened gets
+   nothing from a member they talked into approving it.
 
    Every rule is enforced by the server (api/_connector.js). This page only
    shows them. */
@@ -29,7 +32,8 @@ async function api(action, body = {}) {
     let d = {};
     try { d = await r.json(); } catch { /* not JSON */ }
     if (!r.ok && !d.error) d.error = r.status === 503 ? 'MacroForge’s server isn’t available right now. Try again later.' : `Something went wrong (${r.status}).`;
-    return { ...d, ok: r.ok, status: r.status };
+    // the HTTP status wins `status`; the server's own word for where a request stands is kept as `state`
+    return { ...d, state: d.status, ok: r.ok, status: r.status };
   } catch {
     return { ok: false, status: 0, error: 'Couldn’t reach MacroForge. Check your connection and try again.' };
   }
@@ -187,6 +191,8 @@ export function Connect() {
   const [typed, setTyped] = useState('');
   const [scopes, setScopes] = useState([]);
   const [pair, setPair] = useState(null); // { code, expiresAt }
+  const [confirming, setConfirming] = useState(false); // approved on the phone: waiting for its number to be typed here
+  const [number, setNumber] = useState('');
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
   const framed = (() => { try { return window.top !== window.self; } catch { return true; } })();
@@ -196,6 +202,7 @@ export function Connect() {
     if (!t) { setPhase('gone'); return; }
     (async () => {
       const r = await api('connect.request', { t });
+      if (r.status === 429) { setPhase('limited'); setErr(r.error); return; }
       if (!r.ok) { setPhase('gone'); setErr(r.status === 410 ? '' : r.error); return; }
       setReq(r);
       const code = await browserSyncCode();
@@ -209,9 +216,12 @@ export function Connect() {
     })();
   }, []);
 
-  /* approving on the phone: ask now and then whether it happened */
+  /* approving on the phone: ask now and then whether it happened. An approval
+     never sends this page on by itself: the page then asks for the number the
+     phone shows (connect.confirm). Turned down on the phone: back to the
+     assistant. */
   const polling = useRef(false);
-  const cancelled = useRef(false); // set the moment Cancel is pressed, so a poll answering late can't still connect
+  const cancelled = useRef(false); // set the moment Cancel is pressed, so a poll answering late can't still move the page on
   useEffect(() => {
     if (mode !== 'phone' || !pair || polling.current) return undefined;
     polling.current = true;
@@ -220,6 +230,7 @@ export function Connect() {
       if (stop || cancelled.current) return;
       const r = await api('connect.poll', { t });
       if (stop || cancelled.current) return;
+      if (r.ok && r.state === 'confirm') { setConfirming(true); return; }
       if (r.ok && r.redirect) { setPhase('leaving'); if (!go(r.redirect)) setErr('The assistant’s return address isn’t valid.'); return; }
       if (r.status === 410) { setPhase('gone'); return; }
       setTimeout(tick, 2500);
@@ -227,6 +238,16 @@ export function Connect() {
     setTimeout(tick, 2500);
     return () => { stop = true; polling.current = false; };
   }, [mode, pair]);
+  const confirm = async () => {
+    if (busy || !number.trim()) return;
+    setBusy('confirm'); setErr('');
+    const r = await api('connect.confirm', { t, number: number.trim() });
+    if (r.ok && r.redirect) { setPhase('leaving'); if (!go(r.redirect)) { setBusy(''); setErr('The assistant’s return address isn’t valid.'); } return; }
+    setBusy('');
+    if (r.status === 400 && r.reason === 'confirm') { setNumber(''); setErr(r.error); return; }
+    // ended: too many wrong numbers, expired, or it could not be made — nothing was connected
+    setPhase('gone'); setErr(r.status === 410 && r.reason !== 'confirm-ended' ? '' : r.error);
+  };
 
   const toggle = (id) => setScopes((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
 
@@ -266,11 +287,8 @@ export function Connect() {
     const r = await api('connect.deny', { t });
     if (r.ok && r.redirect) { setPhase('leaving'); go(r.redirect); return; }
     setBusy('');
-    if (r.status === 410) {
-      // the phone's approval had already gone through; this page won't pass it on, but the member should know
-      setPhase(mode === 'phone' ? 'late' : 'gone');
-      return;
-    }
+    // already ended (expired, or answered): an approval on the phone connects nothing without this page, so nothing to undo
+    if (r.status === 410) { setPhase('gone'); return; }
     cancelled.current = false; // nothing was cancelled (busy, or an error): the page carries on
     setErr(r.error);
   };
@@ -278,12 +296,12 @@ export function Connect() {
   if (framed) return <Shell><Card><p>Open this page in its own browser tab to approve a connection.</p></Card></Shell>;
   if (phase === 'loading') return <Shell><Small>Loading…</Small></Shell>;
   if (phase === 'leaving') return <Shell><Card><p style={{ fontWeight: 700 }}>Taking you back…</p><Small style={{ marginTop: 6 }}>If nothing happens, go back to your assistant: it finishes connecting there.</Small></Card></Shell>;
-  if (phase === 'late') {
+  if (phase === 'limited') {
     return (
       <Shell>
         <Card>
-          <h1 style={{ fontSize: 20, fontWeight: 800, marginBottom: 8 }}>It was approved on your phone just before you cancelled</h1>
-          <Small>This page won’t finish connecting it. To be sure, remove it in MacroForge: Settings → AI assistants.</Small>
+          <h1 style={{ fontSize: 20, fontWeight: 800, marginBottom: 8 }}>Too many tries from here</h1>
+          <Small>{err || 'Wait a few minutes, then reload this page.'}</Small>
         </Card>
       </Shell>
     );
@@ -312,11 +330,23 @@ export function Connect() {
         <Who client={client} />
 
         {!acct ? (
-          mode === 'phone' && pair ? (
+          mode === 'phone' && pair && confirming ? (
+            <div style={{ marginTop: 18 }} data-confirming>
+              <Small style={{ color: C.text, fontSize: 14 }}>Approved on your phone. To finish, type the six-digit number your phone now shows.</Small>
+              <div style={{ marginTop: 12 }}>
+                <CodeField id="confirm-number" label="Number from your phone" value={number} onChange={(v) => setNumber(v.replace(/[^\d ]/g, '').slice(0, 9))} placeholder="123456" onEnter={confirm} />
+              </div>
+              <Small style={{ marginTop: 8 }}>Nothing is connected until you do. If someone else asked you for a number, stop here and choose Cancel.</Small>
+              <div className="flex" style={{ gap: 10, marginTop: 16 }}>
+                <Btn onClick={cancel} disabled={!!busy}>Cancel</Btn>
+                <Btn primary onClick={confirm} disabled={!number.trim() || !!busy} data-confirm>{busy === 'confirm' ? 'Checking…' : 'Finish connecting'}</Btn>
+              </div>
+            </div>
+          ) : mode === 'phone' && pair ? (
             <div style={{ marginTop: 18 }} data-pairing>
               <Small style={{ color: C.text, fontSize: 14 }}>On your phone, open MacroForge and go to <b>Settings → AI assistants → Approve a connection</b>. Enter this code:</Small>
               <div style={{ ...mono, fontSize: 30, fontWeight: 700, letterSpacing: '0.12em', color: C.lime, textAlign: 'center', margin: '16px 0' }} data-pair-code>{pair.code}</div>
-              <Small>You’ll choose what {who} may see and do on your phone. This page moves on by itself once you approve. The code works for 10 minutes. Enter it only in your own MacroForge; never give it to anyone.</Small>
+              <Small>You’ll choose what {who} may see and do on your phone. Once you approve, your phone shows a six-digit number: type it here to finish. The code works for 10 minutes. Enter it only in your own MacroForge; never give it to anyone.</Small>
               <div className="flex" style={{ gap: 10, marginTop: 16 }}>
                 <Btn onClick={() => { setMode('choose'); setPair(null); }}>Back</Btn>
                 <Btn onClick={cancel} disabled={!!busy}>Cancel</Btn>

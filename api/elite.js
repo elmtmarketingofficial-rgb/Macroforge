@@ -8,7 +8,7 @@
    ?route=<name>, and those go to the connector's routes. */
 import { configured as storeConfigured, redis as storeRedis } from './_store.js';
 import { createElite } from './_elite-core.js';
-import { createConnector, ipOf } from './_connector.js';
+import { createConnector, ipOf, placeOf } from './_connector.js';
 
 /** The function, over any store: production's Upstash, or the tests' in-memory one. */
 export function createEliteHandler({ redis, configured, env = process.env, now, log = console, elite: given } = {}) {
@@ -29,9 +29,12 @@ export function createEliteHandler({ redis, configured, env = process.env, now, 
     res.setHeader('Cache-Control', 'no-store');
     const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
     /* ctx carries only what the request itself proves (its address and its
-       Origin header); nothing in it comes from the body. */
+       Origin header); nothing in it comes from the body. The connector's
+       actions also get roughly where it came from (Vercel's city and country
+       headers), for the phone to show beside a pairing code; nothing else
+       sees it, and it is never logged. */
     const ctx = { ip: ipOf(req), origin: req.headers ? req.headers.origin : undefined };
-    const { status, body: out } = connector.owns(body.action) ? await connector.action(body, ctx) : await elite.handle(body, ctx);
+    const { status, body: out } = connector.owns(body.action) ? await connector.action(body, { ...ctx, place: placeOf(req) }) : await elite.handle(body, ctx);
     return res.status(status).json(out);
   };
 }

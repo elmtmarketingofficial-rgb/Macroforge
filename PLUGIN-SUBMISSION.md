@@ -75,8 +75,8 @@ made with it.
 | `macroforge_adherence` | — | true | false | false |
 | `macroforge_meal_plan` | — | true | false | false |
 | `macroforge_grocery_list` | — | true | false | false |
-| `macroforge_plan_week` | — | true | false | false |
-| `macroforge_swap_meal` | — | true | false | false |
+| `macroforge_plan_week` | Plan your week | true | false | false |
+| `macroforge_swap_meal` | Plan your week | true | false | false |
 | `macroforge_log_workout` | Log workouts | false | false | false |
 | `macroforge_add_to_shopping_list` | Add to your shopping list | false | false | false |
 | `macroforge_set_targets` | Set targets and goals, and leave notes | false | **true** | false |
@@ -85,7 +85,9 @@ made with it.
 
 - **Reads:** always listed. A read whose permission was not ticked returns
   "not shared" and no data.
-- **Planning and swapping a week:** compute only; nothing is saved.
+- **Planning and swapping a week:** listed only when "Plan your week" is
+  ticked, because they read the member's planner answers (foods they never
+  eat, budget, priorities, kitchen). Compute only; nothing is saved.
 - **Writes:** listed only when their permission is ticked.
 - **Destructive tools:** `set_targets` replaces the targets in force, and
   `save_week` replaces the planned meals on its seven days.
@@ -131,7 +133,7 @@ Use the demo account. Tick the permissions named in each case.
    - Expect: `macroforge_add_to_shopping_list`. Both items appear in the app,
      marked with the assistant's name.
 6. **Plan my week.** Permissions: daily food totals and targets; shopping list
-   and pantry.
+   and pantry; Plan your week.
    - Prompt: "Plan my meals for this week on about $100, high protein, no
      peanuts."
    - Expect from `macroforge_plan_week`:
@@ -146,9 +148,7 @@ Use the demo account. Tick the permissions named in each case.
    - Prompt: "Swap Wednesday's dinner for something with salmon."
    - Expect: `macroforge_swap_meal` returns the whole week with only that
      dinner changed, and an updated list and total. Nothing is saved.
-8. **Save the week.** Add the permission "Plan your week". Permissions can't be
-   edited in place: remove the connection in Settings → AI assistants, and
-   ChatGPT asks to connect again.
+8. **Save the week.** Continuing from case 7, with the same permissions.
    - Prompt: "Save that week."
    - Expect:
      - `macroforge_save_week` (marked destructive) says how many meals were
@@ -164,8 +164,9 @@ Use the demo account. Tick the permissions named in each case.
 
 - **A permission not ticked:** asking for weigh-ins without "Your weigh-ins"
   returns "not shared", with no numbers.
-- **"Plan your week" not ticked:** `macroforge_save_week` isn't listed. Even
-  called directly, it is refused.
+- **"Plan your week" not ticked:** none of `macroforge_plan_week`,
+  `macroforge_swap_meal` and `macroforge_save_week` is listed. Even called
+  directly, each is refused, and the member's planner answers stay unread.
 - **An unknown food:** `never: ["cilantro"]` is refused with the list of foods
   and food groups the recipes know. It is never silently ignored.
 - **Data changed since planning:** saving a week after the member changes their

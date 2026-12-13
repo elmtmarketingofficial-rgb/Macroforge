@@ -479,12 +479,15 @@ try {
   check('"Use Coach Dana’s" puts the trainer targets back', ct.includes('Targets set by Coach Dana'));
 
   /* ---------- round 2: an AI assistant the member connects, used through the real mcp/ server ---------- */
+  // assistants live in Settings → AI assistants; a key is under "Other assistants (advanced)"
   await openSettings(mp);
-  await mp.getByText(/On — linked to Coach Dana/).click();
-  await mp.getByRole('button', { name: /Connect an AI assistant/ }).click();
+  await mp.getByText('AI assistants', { exact: true }).click();
+  await mp.waitForTimeout(400);
+  await mp.locator('[data-advanced]').click();
+  await mp.getByRole('button', { name: /Make a key/ }).click();
   await mp.getByPlaceholder('e.g. Claude Desktop').fill('Claude Desktop');
   ct = await text(mp);
-  check('Round 2: the connect form offers 8 permissions, the plan and list among them, none ticked', (await mp.locator('[data-agent-scope]').count()) === 8 && ct.includes('Your meal plan') && ct.includes('Your shopping list and pantry') && !ct.includes('Claude Desktop (AI assistant) can'));
+  check('Round 2: the key form offers 9 permissions, the plan, the list and "Plan your week" among them, none ticked', (await mp.locator('[data-agent-scope]').count()) === 9 && ct.includes('Your meal plan') && ct.includes('Your shopping list and pantry') && ct.includes('Plan your week') && (await mp.locator('[data-agent-scope][aria-checked="true"]').count()) === 0 && !ct.includes('Claude Desktop (AI assistant) can'));
   for (const s of ['see_food', 'see_training', 'log_workouts']) await mp.locator(`[data-agent-scope="${s}"]`).click();
   ct = await text(mp);
   check('Round 2: before making the key, the member reads exactly what it will get', ct.includes('Claude Desktop (AI assistant) can see your daily food totals and targets and your workouts'));
@@ -528,11 +531,12 @@ try {
   check('Round 2: the privacy line covers the assistant', ct.includes('Claude Desktop (AI assistant) can see'));
 
   // the member removes it in the app; the same running MCP server is refused
-  await mp.getByText(/On — linked to Coach Dana/).click();
+  await mp.getByText('AI assistants', { exact: true }).click();
+  await mp.waitForTimeout(400);
   const agentRow = mp.locator('[data-agent-row]');
   await agentRow.getByRole('button', { name: /Remove/ }).click();
   await agentRow.getByRole('button', { name: /Tap again/ }).click();
-  await mp.getByText(/None connected/).waitFor();
+  await mp.getByText('None yet.', { exact: true }).waitFor();
   check('Round 2: removed in the app, and gone from the server', mock.keys('mf:agentkey:').length === 0);
   await shot(mp, '27-member-assistant-removed');
   await closeModal(mp);
@@ -641,6 +645,49 @@ try {
   const kept = JSON.parse(mock.kv.get(mock.keys('mf:sync:').find((k) => k.endsWith(':data'))));
   check('Member keeps everything the trainer added', kept.assignments.length === 3 && kept.groceries.some((g) => g.name === 'Greek yogurt'));
   await shot(tp, '23-trainer-deleted');
+
+  /* ---------- an Elite answer that lands after "Clear this device" writes nothing back (privacy leftover, 13 Dec 2026) ---------- */
+  const raceCode = (await elite.handle({ action: 'admin.mintCodes', token: ADMIN, count: 1 })).body.codes[0];
+  const rp = await device('racer');
+  await rp.goto(BASE);
+  await skipOnboarding(rp);
+  let releaseRedeem; const redeemRelease = new Promise((r) => { releaseRedeem = r; });
+  let redeemHeld; const redeemArrived = new Promise((r) => { redeemHeld = r; });
+  await rp.route('**/api/elite', async (route) => {
+    let body = {};
+    try { body = JSON.parse(route.request().postData() || '{}'); } catch { /* not ours */ }
+    if (body.action !== 'member.redeem') return route.fallback();
+    const out = await elite.handle(body, { ip: '127.0.0.1' });
+    apiLog.push(`racer: POST /api/elite [member.redeem] -> ${out.status} (held)`);
+    redeemHeld(out);
+    await redeemRelease;
+    await route.fulfill({ status: out.status, contentType: 'application/json', body: JSON.stringify(out.body ?? null) });
+  });
+  const syncKeysBeforeRace = mock.keys('mf:sync:').length;
+  await openSettings(rp);
+  await rp.getByText('Have an Elite code? Enter it here').click();
+  await rp.getByPlaceholder('EL-ABCD-EFGH-JKMN').fill(raceCode);
+  await rp.getByRole('button', { name: 'Use code' }).click();
+  const raceAnswer = await redeemArrived;
+  check('Race: the server redeemed the code, and its answer is held on the way back', raceAnswer.status === 200 && raceAnswer.body.elite && raceAnswer.body.elite.active === true);
+  await closeModal(rp);
+  await rp.waitForTimeout(300);
+  if (!(await rp.getByRole('button', { name: /Clear this device/ }).isVisible())) await openSettings(rp);
+  await rp.getByRole('button', { name: /Clear this device/ }).click();
+  await rp.getByRole('button', { name: 'Clear this device', exact: true }).click();
+  await rp.waitForTimeout(800);
+  const racerCallsBefore = apiLog.filter((l) => l.startsWith('racer:')).length;
+  releaseRedeem();
+  await rp.waitForTimeout(6000); // past the first upload's 2.5 s wait and the push debounce
+  const racerAfter = apiLog.filter((l) => l.startsWith('racer:')).slice(racerCallsBefore).filter((l) => /\/api\/(sync|elite)/.test(l) && !l.endsWith('(held)'));
+  const raceSync = await rp.evaluate(() => new Promise((resolve) => {
+    const o = indexedDB.open('macroforge', 1);
+    o.onsuccess = () => { const g = o.result.transaction('kv', 'readonly').objectStore('kv').get('mf2_sync'); g.onsuccess = () => { try { resolve(JSON.parse(g.result || 'null')); } catch { resolve(null); } }; g.onerror = () => resolve(null); };
+    o.onerror = () => resolve(null);
+  }));
+  const racePending = await rp.evaluate(() => localStorage.getItem('mf2_elitePending'));
+  check('Race: the late answer switched nothing back on: no sync link, no pending code, no sync upload, no status check', raceSync === null && racePending === null && mock.keys('mf:sync:').length === syncKeysBeforeRace && racerAfter.length === 0, JSON.stringify({ sync: raceSync && 'linked', pending: !!racePending, calls: racerAfter }));
+  await shot(rp, '28-elite-answer-after-clear');
 } catch (e) {
   check('walk-through completed without a stuck step', false, String(e && e.message || e).split('\n')[0]);
 }

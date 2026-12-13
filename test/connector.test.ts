@@ -7,17 +7,21 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import { createRedisMock } from './redis-mock';
 // @ts-ignore — plain JS modules
-import { createElite, KEYS, NOT_ON_PLAN } from '../api/_elite-core.js';
+import { createElite, KEYS, NOT_ON_PLAN, addressBucket } from '../api/_elite-core.js';
+// @ts-ignore
+import { subkey } from '../api/_admin.js';
+// @ts-ignore
+import { syncKeyOf } from '../api/_sync-core.js';
 // @ts-ignore
 import { createEliteHandler } from '../api/elite.js';
 // @ts-ignore
 import { createSyncHandler } from '../api/sync.js';
 // @ts-ignore
-import { redirectAllowed, describeClient, TTL, RATE } from '../api/_connector.js';
+import { redirectAllowed, describeClient, TTL, RATE, placeOf, placeText } from '../api/_connector.js';
 // @ts-ignore
 import { createVercel, loadVercelConfig } from './vercel-emulator.js';
 // @ts-ignore
-import { todayIn, cleanTimeZone, shareSummary, actorsInForce, resolveTargets, LIMITS } from '../src/lib/elite.js';
+import { todayIn, cleanTimeZone, shareSummary, actorsInForce, resolveTargets, LIMITS, AGENT_SCOPES, AGENT_SCOPE_IDS } from '../src/lib/elite.js';
 // @ts-ignore
 import { encodeToken, decodeToken, WEEK_LIMITS, saveWeekInto, planWeek as planWeekJs, readNever } from '../api/_week.js';
 // @ts-ignore
@@ -216,11 +220,15 @@ describe('client registration', () => {
     expect(bad.status).toBe(400);
     expect(bad.body.error).toBe('invalid_redirect_uri');
   });
-  it('is rate-limited per address', async () => {
+  it('is rate-limited per address: 20 an hour for other apps, 120 for exactly Claude’s or ChatGPT’s callback', async () => {
+    expect([RATE.registerPerIp, RATE.registerKnownPerIp]).toEqual([20, 120]);
     const t = setup();
-    for (let i = 0; i < RATE.registerPerIp; i++) expect((await t.register(CLAUDE_CB, 'Claude', '203.0.113.9')).status).toBe(201);
+    for (let i = 0; i < RATE.registerPerIp; i++) expect((await t.register('https://helper.example/cb', 'Helper', '203.0.113.9')).status).toBe(201);
+    expect((await t.register('https://helper.example/cb', 'Helper', '203.0.113.9')).status).toBe(429);
+    expect((await t.register('https://helper.example/cb', 'Helper', '203.0.113.10')).status).toBe(201); // control: another address is fine
+    // Claude's own callback, from the same address, has its own allowance
+    for (let i = 0; i < RATE.registerKnownPerIp; i++) expect((await t.register(CLAUDE_CB, 'Claude', '203.0.113.9')).status).toBe(201);
     expect((await t.register(CLAUDE_CB, 'Claude', '203.0.113.9')).status).toBe(429);
-    expect((await t.register(CLAUDE_CB, 'Claude', '203.0.113.10')).status).toBe(201); // control: another address is fine
   });
 });
 
@@ -243,9 +251,10 @@ describe('authorize', () => {
     const control = await t.authorize({ ...base, client_id: c.client_id, redirect_uri: CLAUDE_CB });
     expect(control.status).toBe(302); // the exact registered URI is accepted
   });
-  it('PKCE S256 is mandatory; errors go back with state and iss', async () => {
+  it('PKCE S256 is mandatory; errors go back with state and iss (to an app that has signed in before)', async () => {
     const t = setup();
-    const c = (await t.register()).body;
+    await t.push();
+    const c = (await t.connect(['see_food'])).client; // this app has completed a sign-in
     const p = pkce();
     const base = { response_type: 'code', client_id: c.client_id, redirect_uri: CLAUDE_CB, state: 'keep-me' };
     for (const params of [{ ...base }, { ...base, code_challenge: p.challenge, code_challenge_method: 'plain' }, { ...base, code_challenge: 'short', code_challenge_method: 'S256' }]) {
@@ -610,7 +619,7 @@ describe('ASSISTANTS_NEED_ELITE', () => {
 
 /* ======================= approving on the phone ======================= */
 describe('pairing: the page shows a code, the app approves it', () => {
-  it('lookup, approve, and the page picks up the way back exactly once', async () => {
+  it('lookup, approve, then the number typed on the page: only that hands it the way back, once', async () => {
     const t = setup();
     await t.elite();
     const s = await t.start({ name: 'ChatGPT', redirect: CHATGPT_CB });
@@ -623,10 +632,18 @@ describe('pairing: the page shows a code, the app approves it', () => {
     expect(look.body.client).toMatchObject({ brand: null, company: null, host: 'chatgpt.com', label: 'chatgpt.com', name: 'ChatGPT', viaCode: true });
     const ok = await t.act('member.pairApprove', { code: MEMBER, pairCode: pair.body.code, scopes: ['see_food'], tz: 'America/Chicago' });
     expect(ok.status).toBe(200);
+    expect(ok.body.confirm).toMatch(/^\d{6}$/);
     expect((await t.act('member.pairApprove', { code: MEMBER, pairCode: pair.body.code, scopes: ['see_food'] })).status).toBe(404); // spent
-    const polled = await t.act('connect.poll', { t: s.pt });
-    expect(polled.body.status).toBe('approved');
-    expect((await t.act('connect.poll', { t: s.pt })).status).toBe(410); // only once
+    // approved, yet nothing is connected and the page is not sent on: it is asked for the number
+    expect((await t.act('member.status', { code: MEMBER })).body.agents).toEqual([]);
+    expect((await t.act('connect.poll', { t: s.pt })).body).toEqual({ status: 'confirm' });
+    const polled = await t.act('connect.confirm', { t: s.pt, number: ok.body.confirm });
+    expect(polled.status).toBe(200);
+    expect((await t.act('connect.confirm', { t: s.pt, number: ok.body.confirm })).status).toBe(410); // only once
+    expect((await t.act('connect.poll', { t: s.pt })).status).toBe(410);
+    const agents = (await t.act('member.status', { code: MEMBER })).body.agents;
+    expect(agents).toHaveLength(1);
+    expect(agents[0]).toMatchObject({ scopes: ['see_food'], connector: { host: 'chatgpt.com', via: 'code' } });
     const back = new URL(polled.body.redirect);
     expect(back.searchParams.get('state')).toBe(s.state);
     const tok = await t.token({ grant_type: 'authorization_code', code: back.searchParams.get('code')!, redirect_uri: CHATGPT_CB, code_verifier: s.p.verifier, client_id: s.client.client_id });
@@ -711,7 +728,9 @@ describe('review fixes', () => {
       expect(r.status).toBe(400);
     }
     expect(quotaKeys(t, 'oreg').filter((k) => k.includes(':all:'))).toEqual([]);
-    expect((await t.register()).status).toBe(201);
+    expect((await t.register()).status).toBe(201); // Claude's callback: never counted toward the day's cap
+    expect(quotaKeys(t, 'oreg').filter((k) => k.includes(':all:'))).toEqual([]);
+    expect((await t.register('https://helper.example/cb', 'Helper')).status).toBe(201);
     expect(quotaKeys(t, 'oreg').filter((k) => k.includes(':all:'))).toHaveLength(1);
   });
 
@@ -766,14 +785,16 @@ describe('review fixes', () => {
     expect((await t.act('member.pairDeny', { code: MEMBER, pairCode: pair.body.code })).status).toBe(404);
   });
 
-  it('6. approved on the phone, then Cancel on the page: the approval is taken back, nothing stays connected', async () => {
+  it('6. approved on the phone, then Cancel on the page: nothing was connected, and nothing is', async () => {
     const t = setup();
     await t.elite();
     const s = await t.start();
     const pair = await t.act('connect.pair', { t: s.pt });
-    expect((await t.act('member.pairApprove', { code: MEMBER, pairCode: pair.body.code, scopes: ['see_food'] })).status).toBe(200);
-    expect((await t.act('member.status', { code: MEMBER })).body.agents).toHaveLength(1);
+    const ok = await t.act('member.pairApprove', { code: MEMBER, pairCode: pair.body.code, scopes: ['see_food'] });
+    expect(ok.status).toBe(200);
+    expect((await t.act('member.status', { code: MEMBER })).body.agents).toEqual([]);
     const deny = await t.act('connect.deny', { t: s.pt });
+    expect((await t.act('connect.confirm', { t: s.pt, number: ok.body.confirm })).status).toBe(410); // the number is dead with it
     expect(new URL(deny.body.redirect).searchParams.get('error')).toBe('access_denied');
     expect((await t.act('member.status', { code: MEMBER })).body.agents).toEqual([]);
     expect((await t.act('connect.poll', { t: s.pt })).status).toBe(410);
@@ -837,9 +858,11 @@ describe('second review fixes', () => {
     const look = await t.act('member.pairLookup', { code: MEMBER, pairCode: pair.body.code });
     expect(look.body.client).toMatchObject({ brand: null, company: null, label: 'claude.ai', host: 'claude.ai', name: 'Claude', viaCode: true });
     const said = shareSummary(['see_food'], look.body.client).text;
-    expect(said).toContain('whoever has the page showing your code open (it says it returns to claude.ai)');
-    expect(said).not.toMatch(/Anthropic|Claude/);
-    expect((await t.act('member.pairApprove', { code: MEMBER, pairCode: pair.body.code, scopes: ['see_food'] })).status).toBe(200);
+    expect(said).toContain('whoever has the connect page showing your code open.');
+    expect(said).not.toMatch(/Anthropic|Claude|claude\.ai|returns to/); // its return address is not offered as reassurance (review, H1c)
+    const ok = await t.act('member.pairApprove', { code: MEMBER, pairCode: pair.body.code, scopes: ['see_food'] });
+    expect(ok.status).toBe(200);
+    expect((await t.act('connect.confirm', { t: s.pt, number: ok.body.confirm })).status).toBe(200);
     const agents = (await t.act('member.status', { code: MEMBER })).body.agents;
     expect(agents[0].agent.name).toBe('claude.ai');
     expect(agents[0].connector).toEqual({ host: 'claude.ai', via: 'code' });
@@ -859,8 +882,15 @@ describe('second review fixes', () => {
     expect(RATE.registerPerDay).toBe(20000);
     const c = await t.connect(['see_food']);
     const key = KEYS.oauthClient(c.client.client_id);
-    expect(t.mock.calls.find((x) => x[0] === 'SET' && x[1] === key)!.slice(3)).toEqual(['EX', 86400]);
+    const sets = t.mock.calls.filter((x) => x[0] === 'SET' && x[1] === key);
+    expect(sets[0].slice(3)).toEqual(['EX', 86400]);
+    // its first tokens mark it as used (authorize may then send errors back to it) and keep it longer
+    expect(sets[1].slice(3)).toEqual(['EX', TTL.clientUsed]);
+    expect(JSON.parse(sets[1][2]).used).toBe(true);
+    // a refresh keeps it longer again without rewriting it
+    expect((await t.token({ grant_type: 'refresh_token', refresh_token: c.tokens.refresh_token, client_id: c.client.client_id })).status).toBe(200);
     expect(t.mock.calls.some((x) => x[0] === 'EXPIRE' && x[1] === key && x[2] === TTL.clientUsed)).toBe(true);
+    expect(t.mock.calls.filter((x) => x[0] === 'SET' && x[1] === key)).toHaveLength(2);
   });
 
   it('3. a store failure after the page claims the request leaves no assistant behind, and Approve works again', async () => {
@@ -876,12 +906,12 @@ describe('second review fixes', () => {
     expect((await t.act('member.status', { code: MEMBER })).body.agents).toHaveLength(1);
   });
 
-  it('3. the same on the phone: the half-made assistant is removed and the page can still approve', async () => {
+  it('3. the same on the phone: nothing is left half-made and the page can still approve', async () => {
     const t = setup();
     await t.elite();
     const s = await t.start();
     const pair = await t.act('connect.pair', { t: s.pt });
-    t.failOnce((cmd) => cmd[0] === 'SET' && cmd[1] === KEYS.oauthRequest(hashOf(s.pt)) && String(cmd[2]).includes('"approved"'));
+    t.failOnce((cmd) => cmd[0] === 'SET' && cmd[1] === KEYS.oauthRequest(hashOf(s.pt)) && String(cmd[2]).includes('"confirm"'));
     expect((await t.act('member.pairApprove', { code: MEMBER, pairCode: pair.body.code, scopes: ['see_food'] })).status).toBe(500);
     expect((await t.act('member.status', { code: MEMBER })).body.agents).toEqual([]);
     expect((await t.act('connect.poll', { t: s.pt })).body.status).toBe('pending');
@@ -905,7 +935,7 @@ describe('second review fixes', () => {
     expect((await t.act('connect.poll', { t: s.pt })).body.status).toBe('pending');
     expect(t.mock.kv.has(KEYS.oauthClaim(hashOf(s.pt)))).toBe(false); // released
     expect((await t.act('member.pairApprove', { code: MEMBER, pairCode: second.body.code, scopes: ['see_food'] })).status).toBe(200);
-    expect((await t.act('connect.poll', { t: s.pt })).body.status).toBe('approved');
+    expect((await t.act('connect.poll', { t: s.pt })).body.status).toBe('confirm');
   });
 
   it('4. while the phone holds the request, asking for a new code is refused as busy', async () => {
@@ -980,23 +1010,23 @@ describe('plan my week, from an assistant', () => {
   });
   const ALL = ['see_food', 'see_groceries', 'see_plan', 'plan_week'];
 
-  it('the tools say what they do: planning and swapping only read; saving replaces, and is offered only with its tick', async () => {
+  it('the tools say what they do: planning and swapping only read; saving replaces; all three only with "Plan your week"', async () => {
     const t = setup();
     await t.push();
     const tools = (await t.mcp((await t.connect(['see_food'])).tokens.access_token, rpc('tools/list'))).body.result.tools;
-    const byName = new Map(tools.map((x: any) => [x.name, x]));
-    for (const n of ['macroforge_plan_week', 'macroforge_swap_meal']) expect((byName.get(n) as any).annotations).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
-    expect(byName.has('macroforge_save_week')).toBe(false);
+    const names = tools.map((x: any) => x.name);
+    for (const n of ['macroforge_plan_week', 'macroforge_swap_meal', 'macroforge_save_week']) expect(names).not.toContain(n);
     const u = setup();
     await u.push();
-    const save = (await u.mcp((await u.connect(['plan_week'])).tokens.access_token, rpc('tools/list'))).body.result.tools.find((x: any) => x.name === 'macroforge_save_week');
-    expect(save.annotations).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: false });
+    const byName = new Map((await u.mcp((await u.connect(['plan_week'])).tokens.access_token, rpc('tools/list'))).body.result.tools.map((x: any) => [x.name, x]));
+    for (const n of ['macroforge_plan_week', 'macroforge_swap_meal']) expect((byName.get(n) as any).annotations).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
+    expect((byName.get('macroforge_save_week') as any).annotations).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: false });
   });
 
   it('plans a week to the member’s own targets, the same week the app’s planner builds, and saves nothing', async () => {
     const t = setup();
     await t.push();
-    const c = await t.connect(['see_food']);
+    const c = await t.connect(['see_food', 'plan_week']);
     const before = await blobOf(t);
     const w = out(await call(t, c.tokens.access_token, 'macroforge_plan_week', { budget: 100, priorities: ['protein'] }));
     expect(w.start).toBe(TODAY);
@@ -1017,7 +1047,7 @@ describe('plan my week, from an assistant', () => {
   it('without the targets shared it plans to the stated default day; without the pantry shared it leaves nothing off', async () => {
     const t = setup();
     await pushData(t, withKitchen());
-    const c = await t.connect(['see_weight']);
+    const c = await t.connect(['see_weight', 'plan_week']);
     const w = out(await call(t, c.tokens.access_token, 'macroforge_plan_week'));
     expect(w.targetsPerDay).toMatchObject({ protein: 125, carbs: 225, fat: 67, source: 'MacroForge\'s default day' });
     expect(w.notes.join(' ')).toMatch(/not shared with this assistant, so this week aims at MacroForge's default day: 125 g protein, 225 g carbs and 67 g fat/);
@@ -1027,7 +1057,7 @@ describe('plan my week, from an assistant', () => {
     // with both shared: their targets, and the oats in the pantry come off the list
     const u = setup();
     await pushData(u, withKitchen());
-    const d = await u.connect(['see_food', 'see_groceries']);
+    const d = await u.connect(['see_food', 'see_groceries', 'plan_week']);
     const v = out(await call(u, d.tokens.access_token, 'macroforge_plan_week'));
     expect(v.targetsPerDay.protein).toBe(160);
     if (v.days.some((day: any) => day.meals.some((m: any) => /oat/i.test(m.dish || '')))) expect(v.shoppingList.alreadyHave.join(' ')).toMatch(/Oats/);
@@ -1036,7 +1066,7 @@ describe('plan my week, from an assistant', () => {
   it('swaps one meal and leaves the rest; a preference is looked for in the dish', async () => {
     const t = setup();
     await t.push();
-    const c = await t.connect(['see_food']);
+    const c = await t.connect(['see_food', 'plan_week']);
     const w = out(await call(t, c.tokens.access_token, 'macroforge_plan_week'));
     const day = w.days[1].date;
     const s = out(await call(t, c.tokens.access_token, 'macroforge_swap_meal', { week: w.week, day, meal: 'lunch' }));
@@ -1085,11 +1115,12 @@ describe('plan my week, from an assistant', () => {
     for (const e of ours) expect(blob.recipes.some((r: any) => r.id === e.refId && r.lib === e.lib)).toBe(true);
   });
 
-  it('a save needs its own tick, spends one of the day’s changes, and saving the same week again replaces it', async () => {
+  it('planning and saving need their tick, a save spends one of the day’s changes, and saving the same week again replaces it', async () => {
     const t = setup();
     await t.push();
     const c = await t.connect(['see_food']);
-    const w = out(await call(t, c.tokens.access_token, 'macroforge_plan_week'));
+    expect(errText(await call(t, c.tokens.access_token, 'macroforge_plan_week'))).toMatch(/Plan your week/);
+    const w = { week: encodeToken({ start: TODAY, given: {}, swaps: [], digest: '0'.repeat(16) }) };
     expect(errText(await call(t, c.tokens.access_token, 'macroforge_save_week', { week: w.week }))).toMatch(/Plan your week/);
     const u = setup();
     await u.push();
@@ -1163,7 +1194,13 @@ describe('plan my week, from an assistant', () => {
     const t = setup();
     await t.push();
     const made = await t.act('member.createAgent', { code: MEMBER, name: 'Helper', scopes: ['see_food'], tz: 'America/Chicago' });
-    const plan = await t.act('agent.planWeek', { key: made.body.key, today: TODAY });
+    // planning and swapping are refused too: they read the planner answers (security review, L3)
+    const refused = await t.act('agent.planWeek', { key: made.body.key, today: TODAY });
+    expect([refused.status, refused.body.reason]).toEqual([403, 'scope']);
+    const swap = await t.act('agent.swapMeal', { key: made.body.key, week: 'wk1.x', day: TODAY, meal: 'lunch', today: TODAY });
+    expect([swap.status, swap.body.reason]).toEqual([403, 'scope']);
+    const planner = await t.act('member.createAgent', { code: MEMBER, name: 'Planner0', scopes: ['plan_week'], tz: 'America/Chicago' });
+    const plan = await t.act('agent.planWeek', { key: planner.body.key, today: TODAY });
     expect(plan.status).toBe(200);
     const rev = JSON.parse((await t.v({ method: 'GET', url: `/api/sync?code=${MEMBER}` })).body).rev;
     const save = await t.act('agent.saveWeek', { key: made.body.key, week: plan.body.week, today: TODAY });
@@ -1235,23 +1272,21 @@ describe('plan my week: the review fixes', () => {
     expect((await blobOf(t)).data.settings.week.never).toEqual(['zz', 'peanut', 'egg', 'Blueberries', 'Strawberries', 'Frozen berries']);
   });
 
-  it('the member’s own planner answers: foods they never want always apply; the rest only with "Plan your week"; an assistant can add to the list but never empty it', async () => {
+  it('the member’s own planner answers: read only with "Plan your week", and then all of them; an assistant can add to the never-list but never empty it', async () => {
     const mine = { never: ['peanut', 'treenut'], kitchen: ['stovetop'], budget: 90, priorities: ['budget'], basics: false, asked: true };
     const t = setup();
     await pushData(t, settingsWith(mine));
     // control: the same member without those answers gets nuts, and an oven dish, in the default week
     const u = setup();
     await u.push();
-    const plain = out(await call(u, (await u.connect(['see_food'])).tokens.access_token, 'macroforge_plan_week'));
+    const plain = out(await call(u, (await u.connect(['see_food', 'plan_week'])).tokens.access_token, 'macroforge_plan_week'));
     expect(withGroup(plain, 'peanut').length + withGroup(plain, 'treenut').length).toBeGreaterThan(0);
     expect(dishes(plain).some((d: string) => !(RECIPE.get(d) as any).needs.every((a: string) => a === 'stovetop'))).toBe(true);
-    // without "Plan your week": their never-list applies, unlisted; their other answers are not used or shown
-    const seeOnly = await t.connect(['see_food']);
-    const w1 = out(await call(t, seeOnly.tokens.access_token, 'macroforge_plan_week'));
-    expect(withGroup(w1, 'peanut')).toEqual([]);
-    expect(withGroup(w1, 'treenut')).toEqual([]);
-    expect(w1.answers).toEqual({ budget: null, priorities: [], never: [], kitchen: tsWeek.DEFAULT_KITCHEN, basics: false });
-    expect(w1.notes.join(' ')).toMatch(/always left out too, without being listed here/);
+    // without "Plan your week" nothing is planned, so nothing of their answers reaches the assistant, not even by what a week leaves out (review, L3)
+    const seeOnly = await t.connect(['see_food', 'log_workouts']);
+    const refused = errText(await call(t, seeOnly.tokens.access_token, 'macroforge_plan_week'));
+    expect(refused).toMatch(/Plan your week/);
+    expect(refused).not.toMatch(/peanut|treenut|stovetop|90/);
     // with it: all their answers, the assistant's never added to theirs
     const planner = await t.connect(['see_food', 'plan_week']);
     const w2 = out(await call(t, planner.tokens.access_token, 'macroforge_plan_week', { never: ['salmon'] }));
@@ -1272,7 +1307,7 @@ describe('plan my week: the review fixes', () => {
   it('swapping one meal again and again goes the way the app’s swap button does, all the way round, and the token stays small', async () => {
     const t = setup();
     await t.push();
-    const c = await t.connect(['see_food']);
+    const c = await t.connect(['see_food', 'plan_week']);
     // a stovetop-only kitchen has few enough dinners for the swaps to go all the way round
     const w = out(await call(t, c.tokens.access_token, 'macroforge_plan_week', { kitchen: ['stovetop'] }));
     const day = w.days[2].date;
@@ -1353,7 +1388,7 @@ describe('plan my week: the review fixes', () => {
     expect((await act('agent.saveWeek', { week: w.week })).status).toBe(200);
   });
 
-  it('with "Plan your week" it says what a save would replace and where the member’s saved weeks end; without it, nothing about their plan', async () => {
+  it('with "Plan your week" it says what a save would replace and where the member’s saved weeks end; without it, no planning at all', async () => {
     const t = setup();
     const saved = ['2026-12-12', '2026-12-13', '2026-12-14', '2026-12-15'].map((date, k) => ({ id: `p${k}`, date, meal: 'dinner', name: 'Their dinner', servings: 1, protein: 30, carbs: 30, fat: 10, source: 'week' }));
     await pushData(t, { ...payload(), plan: saved });
@@ -1364,8 +1399,8 @@ describe('plan my week: the review fixes', () => {
     const s = out(await call(t, p.tokens.access_token, 'macroforge_save_week', { week: w.week }));
     expect(s.replacedMeals).toBe(4);
     const q = await t.connect(['see_food']);
-    const v = out(await call(t, q.tokens.access_token, 'macroforge_plan_week'));
-    expect(v.notes.join(' ')).not.toMatch(/already planned|runs through|Nothing is planned/);
+    const v = errText(await call(t, q.tokens.access_token, 'macroforge_plan_week'));
+    expect(v).not.toMatch(/already planned|runs through|Nothing is planned|2026-12-15/);
     // and with it, nothing about saved days outside the seven it would replace
     const later = out(await call(t, p.tokens.access_token, 'macroforge_plan_week', { start: '2026-12-26' }));
     expect(later.notes.join(' ')).not.toMatch(/runs through|already planned/);
@@ -1375,7 +1410,7 @@ describe('plan my week: the review fixes', () => {
   it('last week’s dishes count only from the days "Your meal plan" shows', async () => {
     const t = setup();
     await t.push();
-    const c = await t.connect(['see_food', 'see_plan']);
+    const c = await t.connect(['see_food', 'see_plan', 'plan_week']);
     const at = async (start: string) => dishes(out(await call(t, c.tokens.access_token, 'macroforge_plan_week', { start })));
     const near = await at('2026-12-20');
     const far = await at('2027-01-30');
@@ -1413,7 +1448,7 @@ describe('plan my week: the review fixes', () => {
   it('an assistant’s targets count for a member without Elite, in the app and on the server alike', async () => {
     const t = setup();
     await t.push();
-    const c = await t.connect(['see_food', 'set_targets']);
+    const c = await t.connect(['see_food', 'set_targets', 'plan_week']);
     out(await call(t, c.tokens.access_token, 'macroforge_set_targets', { protein: 181, carbs: 202, fat: 71 }));
     expect(out(await call(t, c.tokens.access_token, 'macroforge_targets')).dailyTargets.protein).toBe(181);
     expect(out(await call(t, c.tokens.access_token, 'macroforge_plan_week')).targetsPerDay).toMatchObject({ protein: 181, carbs: 202, fat: 71 });
@@ -1445,7 +1480,7 @@ describe('plan my week: the review fixes', () => {
     const link = await t.act('member.link', { code: MEMBER, trainerCode: tr.body.trainer.code, scopes: ['see_food', 'set_targets'], memberName: 'Sam' });
     expect(link.status).toBe(200);
     expect((await t.act('trainer.assign', { key: tr.body.key, clientId: link.body.link.linkId, kind: 'targets', data: { protein: 190, carbs: 180, fat: 65 } })).status).toBe(200);
-    const c = await t.connect(['see_food']);
+    const c = await t.connect(['see_food', 'plan_week']);
     const planned = async () => out(await call(t, c.tokens.access_token, 'macroforge_plan_week')).targetsPerDay.protein;
     const told = async () => out(await call(t, c.tokens.access_token, 'macroforge_targets')).dailyTargets.protein;
     const inApp = async () => {
@@ -1469,3 +1504,348 @@ describe('plan my week: the review fixes', () => {
   });
 });
 
+
+/* ===== the independent security review of 13 Dec 2026 (release branch) =====
+   Each finding's test shows the other answer once (a control), so it can
+   fail. scratchpad prove.mjs drove the same attacks before the fixes. */
+describe('security review, 13 Dec 2026', () => {
+  const hashOf = (s: string) => createHash('sha256').update(s).digest('hex');
+  const ATTACKER = '198.51.100.66';
+  const atIp = (ip: string, extra: any = {}) => ({ origin: ORIGIN, 'x-forwarded-for': ip, ...extra });
+  const wrong = (n: string) => String((Number(n) + 1) % 1_000_000).padStart(6, '0');
+
+  /* ---- H1: a pairing code someone else's page shows ---- */
+  it('H1a. the phone is told roughly where the page was opened; unknown says so; the place is kept only on the request, never logged', async () => {
+    const t = setup();
+    await t.elite();
+    const s = await t.start();
+    const pair = await t.act('connect.pair', { t: s.pt }, atIp(ATTACKER, { 'x-vercel-ip-city': 'S%C3%A3o%20Paulo', 'x-vercel-ip-country': 'BR' }));
+    const look = await t.act('member.pairLookup', { code: MEMBER, pairCode: pair.body.code });
+    expect(look.body.openedIn).toBe('São Paulo, Brazil');
+    // the page itself is never told
+    expect(JSON.stringify((await t.act('connect.request', { t: s.pt })).body)).not.toContain('Paulo');
+    // kept only on the request record, which lives at most 15 minutes
+    const holding = [...t.mock.kv.entries()].filter(([, v]) => String(v).includes('Paulo')).map(([k]) => k);
+    expect(holding).toEqual([KEYS.oauthRequest(hashOf(s.pt))]);
+    const saved = t.mock.calls.filter((x) => x[0] === 'SET' && String(x[2]).includes('Paulo'));
+    expect(saved.every((x) => x[3] === 'EX' && Number(x[4]) <= TTL.request)).toBe(true);
+    // approving drops it
+    expect((await t.act('member.pairApprove', { code: MEMBER, pairCode: pair.body.code, scopes: ['see_food'] })).status).toBe(200);
+    expect([...t.mock.kv.values()].some((v) => String(v).includes('Paulo'))).toBe(false);
+    expect(t.logs.join('\n')).not.toContain('Paulo');
+    // control: without the headers (a local run) the phone is told the place is unknown
+    const u = setup();
+    await u.elite();
+    const s2 = await u.start();
+    const pair2 = await u.act('connect.pair', { t: s2.pt });
+    expect((await u.act('member.pairLookup', { code: MEMBER, pairCode: pair2.body.code })).body.openedIn).toBeNull();
+  });
+
+  it('H1a. the place headers are read narrowly: URL-decoded city, two-letter country, junk dropped', () => {
+    expect(placeOf({ headers: { 'x-vercel-ip-city': 'San%20Francisco', 'x-vercel-ip-country': 'us' } })).toEqual({ city: 'San Francisco', country: 'US' });
+    expect(placeText({ city: 'San Francisco', country: 'US' })).toBe('San Francisco, United States');
+    expect(placeText({ city: null, country: 'GB' })).toBe('United Kingdom');
+    expect(placeOf({ headers: { 'x-vercel-ip-city': '%E0%A4%A', 'x-vercel-ip-country': 'USA' } })).toBeNull(); // malformed and not two letters
+    expect(placeOf({ headers: {} })).toBeNull();
+    expect(placeText(null)).toBeNull();
+  });
+
+  it('H1b. an approval talked out of a member gives the page that asked nothing: no way back without the number, and five wrong tries end it', async () => {
+    const t = setup();
+    await t.elite();
+    // the attacker's own registration, with Claude's real callback, and the attacker's page
+    const s = await t.start();
+    const pair = await t.act('connect.pair', { t: s.pt }, atIp(ATTACKER));
+    const ok = await t.act('member.pairApprove', { code: MEMBER, pairCode: pair.body.code, scopes: ['see_food', 'see_weight'] });
+    expect(ok.status).toBe(200);
+    const polled = await t.act('connect.poll', { t: s.pt }, atIp(ATTACKER));
+    expect(polled.body).toEqual({ status: 'confirm' }); // no redirect, no code
+    for (let i = 1; i < RATE.confirmTries; i++) {
+      const r = await t.act('connect.confirm', { t: s.pt, number: wrong(ok.body.confirm) }, atIp(ATTACKER));
+      expect([r.status, r.body.triesLeft]).toEqual([400, RATE.confirmTries - i]);
+    }
+    const last = await t.act('connect.confirm', { t: s.pt, number: wrong(ok.body.confirm) }, atIp(ATTACKER));
+    expect([last.status, last.body.reason]).toEqual([410, 'confirm-ended']);
+    // ended: even the right number does nothing now, and nothing was connected
+    expect((await t.act('connect.confirm', { t: s.pt, number: ok.body.confirm }, atIp(ATTACKER))).status).toBe(410);
+    expect((await t.act('member.status', { code: MEMBER })).body.agents).toEqual([]);
+    expect([...t.mock.kv.keys()].filter((k) => k.startsWith('mf:oauth:code:'))).toEqual([]);
+    // control: the same flow with the number the phone showed, typed after four wrong ones, connects
+    const u = setup();
+    await u.elite();
+    const s2 = await u.start();
+    const pair2 = await u.act('connect.pair', { t: s2.pt });
+    const ok2 = await u.act('member.pairApprove', { code: MEMBER, pairCode: pair2.body.code, scopes: ['see_food'] });
+    for (let i = 1; i < RATE.confirmTries; i++) expect((await u.act('connect.confirm', { t: s2.pt, number: wrong(ok2.body.confirm) })).status).toBe(400);
+    const done = await u.act('connect.confirm', { t: s2.pt, number: ok2.body.confirm.replace(/(\d{3})/, '$1 ') }); // spaces typed in are fine
+    expect(done.status).toBe(200);
+    expect(new URL(done.body.redirect).searchParams.get('code')).toMatch(/^mfac_/);
+  });
+
+  it('H1b. the number is six random digits, stored only as a hash, and a page that was never approved cannot confirm', async () => {
+    expect(RATE.confirmTries).toBe(5);
+    const t = setup();
+    await t.elite();
+    const s = await t.start();
+    expect((await t.act('connect.confirm', { t: s.pt, number: '000000' })).status).toBe(410); // nothing approved yet
+    const pair = await t.act('connect.pair', { t: s.pt });
+    const ok = await t.act('member.pairApprove', { code: MEMBER, pairCode: pair.body.code, scopes: ['see_food'] });
+    expect([...t.mock.kv.values()].some((v) => String(v).includes(ok.body.confirm))).toBe(false);
+    // the page's own Approve cannot step around it either
+    expect((await t.approve(s.pt, ['see_food'])).status).toBe(410);
+  });
+
+  it('H1c. the phone’s words vouch for nothing about the page: no maker, no "returns to"', async () => {
+    const t = setup();
+    await t.elite();
+    const s = await t.start({ name: 'Claude', redirect: CLAUDE_CB });
+    const pair = await t.act('connect.pair', { t: s.pt });
+    const look = await t.act('member.pairLookup', { code: MEMBER, pairCode: pair.body.code });
+    for (const scopes of [['see_food'], ['plan_week'], AGENT_SCOPE_IDS]) {
+      const s1 = shareSummary(scopes, look.body.client);
+      expect(s1.to).toBe('whoever has the connect page showing your code open');
+      expect(s1.text).not.toMatch(/returns to|claude\.ai|Anthropic|Claude/);
+    }
+    // control: approved on the page itself, the way back proves the maker, and the summary names it
+    const page = await t.act('connect.request', { t: s.pt });
+    expect(shareSummary(['see_food'], page.body.client).to).toBe('Anthropic');
+  });
+
+  /* ---- M1: a phone approval never takes over an existing assistant ---- */
+  it('M1. a phone approval for an app the member already connected makes a new assistant; the first keeps working', async () => {
+    const t = setup();
+    await t.elite();
+    const legit = await t.connect(['see_food']);
+    const before = (await t.act('member.status', { code: MEMBER })).body.agents.map((a: any) => a.linkId);
+    // the same client id, approved on the phone from someone else's page
+    const p = pkce();
+    const a = await t.authorize({ response_type: 'code', client_id: legit.client.client_id, redirect_uri: CLAUDE_CB, code_challenge: p.challenge, code_challenge_method: 'S256' });
+    const pt = new URLSearchParams(new URL(a.location).hash.slice(1)).get('t')!;
+    const pair = await t.act('connect.pair', { t: pt }, atIp(ATTACKER));
+    const ok = await t.act('member.pairApprove', { code: MEMBER, pairCode: pair.body.code, scopes: ['see_food', 'see_weight', 'see_training'] });
+    expect((await t.act('connect.confirm', { t: pt, number: ok.body.confirm })).status).toBe(200);
+    const after = (await t.act('member.status', { code: MEMBER })).body.agents;
+    expect(after).toHaveLength(2);
+    expect(after.find((x: any) => x.linkId === before[0])).toMatchObject({ scopes: ['see_food'], agent: { name: 'Claude' } });
+    expect((await t.mcp(legit.tokens.access_token, rpc('tools/list'))).status).toBe(200);
+    // control: approved again on the page itself (the browser that holds the account), the same app is reconnected in place
+    const p2 = pkce();
+    const a2 = await t.authorize({ response_type: 'code', client_id: legit.client.client_id, redirect_uri: CLAUDE_CB, code_challenge: p2.challenge, code_challenge_method: 'S256' });
+    const pt2 = new URLSearchParams(new URL(a2.location).hash.slice(1)).get('t')!;
+    const again = await t.approve(pt2, ['see_food', 'see_weight']);
+    expect(again.body.assistant.linkId).toBe(before[0]);
+    expect((await t.act('member.status', { code: MEMBER })).body.agents).toHaveLength(2);
+  });
+
+  it('M1. an error after the page reconnects an existing assistant leaves that assistant in place; Cancel never removes one', async () => {
+    const t = setup();
+    await t.elite();
+    const legit = await t.connect(['see_food']);
+    const p = pkce();
+    const a = await t.authorize({ response_type: 'code', client_id: legit.client.client_id, redirect_uri: CLAUDE_CB, code_challenge: p.challenge, code_challenge_method: 'S256' });
+    const pt = new URLSearchParams(new URL(a.location).hash.slice(1)).get('t')!;
+    t.failOnce((cmd) => cmd[0] === 'SET' && String(cmd[1]).startsWith('mf:oauth:code:'));
+    expect((await t.approve(pt, ['see_food'])).status).toBe(500);
+    expect((await t.act('member.status', { code: MEMBER })).body.agents.map((x: any) => x.linkId)).toEqual([legit.linkId]);
+    // control: the same failure for an app connected for the first time leaves nothing behind (it made the assistant)
+    const u = setup();
+    await u.elite();
+    const s = await u.start();
+    u.failOnce((cmd) => cmd[0] === 'SET' && String(cmd[1]).startsWith('mf:oauth:code:'));
+    expect((await u.approve(s.pt, ['see_food'])).status).toBe(500);
+    expect((await u.act('member.status', { code: MEMBER })).body.agents).toEqual([]);
+    // Cancel after a phone approval: the member's existing assistant stays
+    const s3 = await t.start();
+    const pair = await t.act('connect.pair', { t: s3.pt });
+    expect((await t.act('member.pairApprove', { code: MEMBER, pairCode: pair.body.code, scopes: ['see_food'] })).status).toBe(200);
+    expect((await t.act('connect.deny', { t: s3.pt })).status).toBe(200);
+    expect((await t.act('member.status', { code: MEMBER })).body.agents.map((x: any) => x.linkId)).toEqual([legit.linkId]);
+  });
+
+  /* ---- M2: registrations ---- */
+  it('M2. one IPv6 /48 is one registration limit; the next /48 is another', async () => {
+    expect(addressBucket('2001:db8:abcd:12::1', 48)).toBe('2001:db8:abcd::/48');
+    expect(addressBucket('2001:db8:abcd:12::1')).toBe('2001:db8:abcd:12::/64'); // the default is unchanged
+    const t = setup();
+    // twenty /64s inside one /56 inside one /48
+    for (let i = 0; i < RATE.registerPerIp; i++) expect((await t.register('https://helper.example/cb', 'Helper', `2001:db8:0:${(0x100 + i).toString(16)}::1`)).status).toBe(201);
+    expect((await t.register('https://helper.example/cb', 'Helper', '2001:db8:0:1ff::9')).status).toBe(429);
+    expect((await t.register('https://helper.example/cb', 'Helper', '2001:db8:1::1')).status).toBe(201); // control: another /48
+  });
+
+  it('M2. a full day’s cap refuses other apps but never a registration to exactly Claude’s or ChatGPT’s callback', async () => {
+    const t = setup();
+    await t.mock.redis('SET', KEYS.quota('oreg', 'all', TODAY), String(RATE.registerPerDay));
+    const other = await t.register('https://helper.example/cb', 'Helper');
+    expect([other.status, other.body.error_description]).toEqual([429, 'MacroForge is not taking new connections right now. Try again later.']);
+    expect((await t.register(CLAUDE_CB, 'Claude')).status).toBe(201);
+    expect((await t.register(CHATGPT_CB, 'ChatGPT')).status).toBe(201);
+    // control: one known callback beside another address is not exempt
+    const mixed = await t.v({ method: 'POST', url: '/oauth/register', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ redirect_uris: [CLAUDE_CB, 'https://helper.example/cb'] }) });
+    expect(mixed.status).toBe(429);
+  });
+
+  /* ---- L1: no open redirect from /oauth/authorize ---- */
+  it('L1. an app that never completed a sign-in gets errors on MacroForge’s own page, never a redirect to its address', async () => {
+    const t = setup();
+    await t.push();
+    const evil = (await t.register('https://evil.example/landing', 'Anything')).body;
+    const r = await t.authorize({ client_id: evil.client_id, redirect_uri: 'https://evil.example/landing', response_type: 'token' });
+    expect(r.status).toBe(400);
+    expect(r.location).toBeUndefined();
+    expect(r.body).not.toContain('evil.example');
+    // control: once that app has completed a sign-in, the same error goes back to it, as OAuth says
+    const c = await t.connect(['see_food'], { redirect: 'https://evil.example/landing', name: 'Anything' });
+    const back = await t.authorize({ client_id: c.client.client_id, redirect_uri: 'https://evil.example/landing', response_type: 'token' });
+    expect(back.status).toBe(302);
+    expect(new URL(back.location).searchParams.get('error')).toBe('unsupported_response_type');
+  });
+
+  /* ---- L2: a replay that races a refresh revokes the winner's tokens too ---- */
+  it('L2. a replayed refresh token landing while the first use is still issuing kills what that first use issues', async () => {
+    const t = setup();
+    await t.elite();
+    const c = await t.connect(['see_food']);
+    const form = { grant_type: 'refresh_token', refresh_token: c.tokens.refresh_token, client_id: c.client.client_id };
+    let replay: any = null;
+    // the second use arrives after the first has spent the token, before the first writes its new pair
+    t.before((cmd) => cmd[0] === 'SET' && String(cmd[1]).startsWith('mf:oauth:at:'), async () => { replay = await t.token(form); });
+    const first = await t.token(form);
+    expect(replay.status).toBe(400);
+    expect(first.status).toBe(400);
+    expect(first.body.error).toBe('invalid_grant');
+    expect([...t.mock.kv.keys()].filter((k) => k.startsWith('mf:oauth:at:') || k.startsWith('mf:oauth:rt:'))).toEqual([]);
+    expect((await t.mcp(c.tokens.access_token, rpc('ping'))).status).toBe(401);
+    // control: the two uses one after the other: the first works, the replay cuts it off (as before)
+    const u = setup();
+    await u.elite();
+    const d = await u.connect(['see_food']);
+    const f2 = { grant_type: 'refresh_token', refresh_token: d.tokens.refresh_token, client_id: d.client.client_id };
+    const ok = await u.token(f2);
+    expect(ok.status).toBe(200);
+    expect((await u.mcp(ok.body.access_token, rpc('ping'))).status).toBe(200);
+    expect((await u.token(f2)).status).toBe(400);
+    expect((await u.mcp(ok.body.access_token, rpc('ping'))).status).toBe(401);
+  });
+
+  it('L2. a token whose record outlived a revocation is refused on /mcp and at refresh', async () => {
+    const t = setup();
+    await t.elite();
+    const c = await t.connect(['see_food']);
+    expect((await t.mcp(c.tokens.access_token, rpc('ping'))).status).toBe(200); // control
+    await t.mock.redis('INCR', KEYS.oauthGen(c.linkId)); // a revocation the records did not see
+    expect((await t.mcp(c.tokens.access_token, rpc('ping'))).status).toBe(401);
+    expect((await t.token({ grant_type: 'refresh_token', refresh_token: c.tokens.refresh_token, client_id: c.client.client_id })).status).toBe(400);
+    // the generation outlives the tokens it guards: refreshed with every pair issued
+    const u = setup();
+    await u.elite();
+    const d = await u.connect(['see_food']);
+    await u.mock.redis('INCR', KEYS.oauthGen(d.linkId));
+    await u.mock.redis('DECR', KEYS.oauthGen(d.linkId)); // back to the number the tokens carry, now as a stored key
+    const r = await u.token({ grant_type: 'refresh_token', refresh_token: d.tokens.refresh_token, client_id: d.client.client_id });
+    expect(r.status).toBe(200);
+    expect(u.mock.calls.some((x) => x[0] === 'EXPIRE' && x[1] === KEYS.oauthGen(d.linkId) && x[2] === TTL.refresh)).toBe(true);
+  });
+
+  /* ---- L3: what "Plan your week" says it reads ---- */
+  it('L3. for every combination of permissions, the summary says it can read something exactly when one of them reads', () => {
+    const reads = new Set(['see_food', 'see_weight', 'see_training', 'see_plan', 'see_groceries', 'plan_week']);
+    const ids = AGENT_SCOPE_IDS as string[];
+    let checked = 0;
+    for (let mask = 0; mask < 1 << ids.length; mask++) {
+      const scopes = ids.filter((_, i) => mask & (1 << i));
+      const s = shareSummary(scopes, { brand: 'Claude', company: 'Anthropic', host: 'claude.ai' });
+      const readsSome = scopes.some((x) => reads.has(x));
+      expect(/won’t be able to read any of your data/.test(s.text)).toBe(!readsSome);
+      expect(s.health).toBe(readsSome);
+      if (scopes.includes('plan_week')) expect(s.text).toMatch(/your planner answers \(foods you never eat, budget, priorities and kitchen\)/);
+      checked++;
+    }
+    expect(checked).toBe(512);
+    expect(AGENT_SCOPES.find((x: any) => x.id === 'plan_week').detail).toMatch(/^uses your planner answers \(foods you never eat, budget, priorities, kitchen\)/);
+  });
+
+  /* ---- L5: the connect page's own limits, and no framing ---- */
+  it('L5. loading connect pages is limited per address', async () => {
+    expect(RATE.pagePerIp).toBe(120);
+    const t = setup();
+    const s = await t.start();
+    for (let i = 0; i < RATE.pagePerIp; i++) expect((await t.act('connect.request', { t: s.pt }, atIp(ATTACKER))).status).toBe(200);
+    const over = await t.act('connect.request', { t: s.pt }, atIp(ATTACKER));
+    expect([over.status, over.body.reason]).toEqual([429, 'limit']);
+    expect((await t.act('connect.request', { t: s.pt }, atIp('203.0.113.77'))).status).toBe(200); // control: another address
+  });
+
+  it('L5. pairing codes are limited per page and per address', async () => {
+    expect([RATE.pairCodesPerRequest, RATE.pairCodesPerIp]).toEqual([5, 20]);
+    const t = setup();
+    const s = await t.start();
+    for (let i = 0; i < RATE.pairCodesPerRequest; i++) expect((await t.act('connect.pair', { t: s.pt }, atIp(ATTACKER))).status).toBe(200);
+    expect((await t.act('connect.pair', { t: s.pt }, atIp('203.0.113.78'))).status).toBe(429); // this page's codes are used up, from anywhere
+    // per address: four more pages of five from the same address reach twenty, then the twenty-first is refused
+    for (let p = 0; p < 3; p++) {
+      const sp = await t.start();
+      for (let i = 0; i < RATE.pairCodesPerRequest; i++) expect((await t.act('connect.pair', { t: sp.pt }, atIp(ATTACKER))).status).toBe(200);
+    }
+    const sx = await t.start();
+    expect((await t.act('connect.pair', { t: sx.pt }, atIp(ATTACKER))).status).toBe(429);
+    expect((await t.act('connect.pair', { t: sx.pt }, atIp('203.0.113.79'))).status).toBe(200); // control: another address, same page
+  });
+
+  it('L5. the app’s own pages refuse to be framed; /connect still does; nothing else gained a header', () => {
+    const cfg = loadVercelConfig();
+    const headersOf = (path: string) => Object.fromEntries((cfg.headers || []).filter((h: any) => h.source === path).flatMap((h: any) => h.headers.map((x: any) => [x.key, x.value])));
+    for (const path of ['/', '/index.html', '/join', '/landing.html', '/connect', '/connect.html']) {
+      expect(headersOf(path)).toMatchObject({ 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "frame-ancestors 'none'" });
+    }
+    expect(headersOf('/privacy')).toEqual({}); // control: the matcher can say no
+    expect((cfg.headers || []).map((h: any) => h.source).sort()).toEqual(['/', '/connect', '/connect.html', '/index.html', '/join', '/landing.html']);
+  });
+
+  /* ---- left by the privacy branch ---- */
+  it('privacy: deleting the synced copy strips the member from the record that their Elite code was used', async () => {
+    const t = setup();
+    const code = await t.elite();
+    const s = hashOf(code.toUpperCase());
+    const rec = () => JSON.parse(t.mock.kv.get(KEYS.eliteRedeemed(s))!);
+    expect(rec().h).toBe(syncKeyOf(MEMBER)); // control: before, it names the member
+    const del = await t.v({ method: 'DELETE', url: '/api/sync', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: MEMBER }) });
+    expect(del.status).toBe(200);
+    expect(rec().h).toBeUndefined();
+    expect(rec()).toMatchObject({ ended: expect.any(String) });
+    expect(JSON.stringify([...t.mock.kv.values()])).not.toContain(syncKeyOf(MEMBER));
+    const listed = (await t.act('admin.listCodes', { token: ADMIN })).body.codes;
+    expect(listed.find((c: any) => c.id === s).status).toBe('ended');
+  });
+
+  it('privacy: a code minted before the minted-codes set existed is still found, because redeeming adds it', async () => {
+    const t = setup();
+    await t.push();
+    const minted = (await t.act('admin.mintCodes', { token: ADMIN, count: 1 })).body.codes[0];
+    const s = hashOf(minted.toUpperCase());
+    await t.mock.redis('SREM', KEYS.eliteCodes, s); // as a code minted on 7 Dec before the set was added
+    expect((await t.act('member.redeem', { code: MEMBER, eliteCode: minted })).status).toBe(200);
+    await t.v({ method: 'DELETE', url: '/api/sync', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: MEMBER }) });
+    expect(JSON.parse(t.mock.kv.get(KEYS.eliteRedeemed(s))!).h).toBeUndefined();
+  });
+
+  it('privacy: per-address counters hold a keyed hash, never the address or a plain hash of it', async () => {
+    const ip = '203.0.113.50';
+    const t = setup();
+    expect((await t.act('trainer.create', { name: 'Coach' }, atIp(ip))).status).toBe(200);
+    const s = await t.start();
+    await t.act('connect.request', { t: s.pt }, atIp(ip));
+    await t.register('https://helper.example/cb', 'Helper', ip);
+    const plain = hashOf(addressBucket(ip)).slice(0, 16);
+    const keys = [...t.mock.kv.keys()].filter((k) => k.startsWith('mf:eliteq:'));
+    expect(keys.some((k) => k.startsWith('mf:eliteq:tcreate:'))).toBe(true);
+    expect(keys.join('\n')).not.toContain(plain);
+    expect(keys.join('\n')).not.toContain(ip);
+    // the trainer counter is the keyed hash of the address and the day
+    const keyed = hashOf(`tcreate|${TODAY}|${addressBucket(ip)}|${subkey('iphash', ADMIN)}`).slice(0, 16);
+    expect(t.mock.kv.has(KEYS.quota('tcreate', keyed, TODAY))).toBe(true);
+    // control: what the old code stored is computable from the address alone, which is the problem
+    expect(plain).toMatch(/^[0-9a-f]{16}$/);
+    expect(plain).not.toBe(keyed);
+  });
+});

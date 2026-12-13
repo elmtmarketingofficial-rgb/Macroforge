@@ -27,8 +27,14 @@ never contacted while building or testing it.
     MacroForge, on the phone with an 8-character code, or by typing the sync
     code (POST body only).
   - An unknown or look-alike app is shown by its real address, with a warning.
-  - A phone code vouches for no one: the phone shows the address and the name
-    the app gave, and says it can't check who has the page open.
+  - A phone code vouches for no one. The phone leads with "Approve only if
+    you opened this connect page yourself, on your own computer, in the last
+    few minutes", says roughly where the page was opened (Vercel's city and
+    country for the page's address), and never offers the return address as
+    reassurance.
+  - A phone approval connects nothing by itself: the phone shows a six-digit
+    number, and only the page it is typed on gets the way back (five tries,
+    then the request ends). The assistant is made only then.
 - **The app:**
   - Settings → AI assistants, open to every member.
   - "Connect Claude or ChatGPT" shows the link, a Copy button and three steps
@@ -39,7 +45,8 @@ never contacted while building or testing it.
   - Anything an assistant saved is marked with its name.
 - **"Plan my week" through the connector:**
   - `macroforge_plan_week` and `macroforge_swap_meal` compute only;
-    `macroforge_save_week` writes, behind the new permission "Plan your week".
+    `macroforge_save_week` writes. All three need the permission "Plan your
+    week", because planning reads the member's planner answers.
   - The server runs the app's own planner, compiled from `src/lib/week*.ts`
     into `src/lib/compiled/` (`npm run compile:week`).
   - The server code is in `api/_week.js`.
@@ -188,12 +195,20 @@ was fixed, except those listed under accepted residual risks.
 
 ## Accepted residual risks
 
-- **Registration cap:** it can still be exhausted from many addresses. The
-  effect is no new connections until 00:00 UTC.
+- **Registration cap:** it can still be filled from about 42 addresses or
+  IPv6 /48s (20 an hour each). The effect is that programs other than Claude
+  and ChatGPT cannot register until 00:00 UTC; registrations to exactly
+  Claude's or ChatGPT's callback are never refused by it. Those are bounded
+  only per address (120 an hour per address or /48), so how much an attacker
+  with many addresses can store in a day is bounded by their addresses, not by
+  a global number. Each unused registration expires after a day.
 - **Per-address limits:** platforms that share outgoing addresses share these
   limits.
-- **Pairing codes:** they can be phished, like any device code. The copy warns
-  before entry and after lookup.
+- **Pairing codes:** a member can still be talked into approving a page
+  someone else opened. That approval connects nothing unless the member also
+  hands over the six-digit number the phone then shows, which the phone tells
+  them never to read out or send. The place shown is Vercel's estimate from an
+  address, so a VPN can make a faraway page look local.
 - **Pre-existing:** `GET /api/sync?code=` puts the sync code in a URL. This
   existed before this branch.
 - **Unused registrations:** they expire after a day, so a setup abandoned for

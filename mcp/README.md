@@ -45,7 +45,10 @@ MacroForge:
 - In a browser where you already use MacroForge, it approves on the spot.
 - Anywhere else, choose **Approve on my phone**: the page shows an
   8-character code, and you enter it in the app under **Settings → AI
-  assistants → Approve a connection**.
+  assistants → Approve a connection**. The phone says roughly where the page
+  was opened (a city and country). After you approve, the phone shows a
+  six-digit number: type it on the page to finish. Nothing connects until
+  you do, so never read that number out or send it to anyone.
 - Or choose **Sign in with your sync code** and type it on that page. It is
   sent only to MacroForge, in the body of the request, never in a link, and it
   is not saved.
@@ -158,8 +161,9 @@ Both routes list the same tools and return the same results: the hosted
 connector runs this folder's own `lib/tools.js`, `lib/protocol.js` and
 `lib/client.js`.
 
-These reads are always listed. A read whose permission you did not tick
-returns "not shared" and no data.
+These reads are always listed, except the two week tools, which need "Plan
+your week". A read whose permission you did not tick returns "not shared" and
+no data.
 
 | Tool | Needs | What it returns |
 |---|---|---|
@@ -171,17 +175,19 @@ returns "not shared" and no data.
 | `macroforge_adherence` | food totals | Per-day adherence across a range, with averages |
 | `macroforge_meal_plan` | meal plan | Planned meals by day and meal slot, with the foods and each day's macros |
 | `macroforge_grocery_list` | shopping list and pantry | The shopping list and pantry, item by item |
-| `macroforge_plan_week` | none (see below) | "Plan my week": seven days of meals with each day's macros against target, one shopping list by aisle with its "about $X" total and what the prices rest on, any budget overage, and a `week` token. Nothing is saved. |
-| `macroforge_swap_meal` | none (see below) | One meal of that week swapped for the next best dish (or one matching a word, or "quick"); the whole week, list and total come back. Nothing is saved. |
+| `macroforge_plan_week` | Plan your week | "Plan my week": seven days of meals with each day's macros against target, one shopping list by aisle with its "about $X" total and what the prices rest on, any budget overage, and a `week` token. Nothing is saved. |
+| `macroforge_swap_meal` | Plan your week | One meal of that week swapped for the next best dish (or one matching a word, or "quick"); the whole week, list and total come back. Nothing is saved. |
 
-The week tools run the app's own planner on MacroForge's server and use only
-what you shared: your targets with food totals ticked (otherwise a stated
-default day), your pantry with the shopping list ticked (so food you have is
-left off the list), last week's dishes with the meal plan ticked, and your own
-planner answers (budget, priorities, kitchen) with "Plan your week" ticked.
-Foods you told the planner never to include are always left out, whatever is
-ticked; an assistant can add to that list but never remove from it, and a
-word the recipes don't know ("cilantro") is refused rather than ignored.
+The week tools need "Plan your week", because they read your own planner
+answers (foods you never eat, budget, priorities, kitchen), your meals a day
+and how many meals are already planned on the days they plan. They run the
+app's own planner on MacroForge's server and otherwise use only what you
+shared: your targets with food totals ticked (otherwise a stated default
+day), your pantry with the shopping list ticked (so food you have is left off
+the list), and last week's dishes with the meal plan ticked. Foods you told
+the planner never to include are always left out; an assistant can add to
+that list but never remove from it, and a word the recipes don't know
+("cilantro") is refused rather than ignored.
 
 A write tool is listed **only if you ticked its permission**:
 

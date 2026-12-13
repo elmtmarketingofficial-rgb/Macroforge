@@ -3162,6 +3162,14 @@ export default function App() {
   /* Leaving sync takes effect at once, not at the next render: the epoch stops
      a round that is already out, and syncRef stops a timer that fires before
      React re-renders from starting one with the old code. */
+  /** For a screen that waits on the server and then writes sync or Elite
+   *  state (Elite.jsx: redeeming a code, the first status after turning sync
+   *  on): call it before the wait, and the function it returns is false once
+   *  this device has left sync or been cleared, here or in another window. */
+  const syncGuard = () => {
+    const epoch = syncEpoch.current;
+    return () => syncEpoch.current === epoch && !clearedElsewhere();
+  };
   const syncUnlink = () => {
     syncEpoch.current += 1;
     syncRef.current = { ...syncRef.current, meta: null };
@@ -3496,13 +3504,13 @@ export default function App() {
       {eliteOpen && (
         <Suspense fallback={null}>
           <EliteModal open={eliteOpen} onClose={() => setEliteOpen(false)} syncCode={syncMeta?.code || ''} onCreateSync={syncCreate}
-            elite={elite} onRefresh={refreshElite} />
+            elite={elite} onRefresh={refreshElite} syncGuard={syncGuard} />
         </Suspense>
       )}
       {assistantsOpen && (
         <Suspense fallback={null}>
           <AssistantsModal open={assistantsOpen} onClose={() => setAssistantsOpen(false)} syncCode={syncMeta?.code || ''} onCreateSync={syncCreate}
-            elite={elite} onRefresh={refreshElite} />
+            elite={elite} onRefresh={refreshElite} syncGuard={syncGuard} />
         </Suspense>
       )}
       {trainerOpen && (

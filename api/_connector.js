@@ -24,7 +24,11 @@
      browser to /connect (connect.html) with a one-time page token in the URL
      fragment, which never reaches a server log. That page calls the
      `connect.*` actions below; the app calls the `member.pair*` actions when
-     the member approves on their phone instead.
+     the member approves on their phone instead. A phone approval connects
+     nothing by itself: the phone shows a six-digit number, and only the page
+     that number is typed on gets the way back (connect.confirm). The phone is
+     also shown roughly where the page was opened, and is never told that the
+     assistant is who it says it is.
 
    An approved assistant IS an ordinary assistant link made by the same code
    as a key-made one (_elite-core.js mintAgent): same permissions, same cap of
@@ -35,10 +39,10 @@
 
    Nothing here logs a key, token, code or sync code: the only log lines are
    fixed strings. */
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { domainToUnicode } from 'node:url';
-import { KEYS, NOT_ON_PLAN, addressBucket } from './_elite-core.js';
-import { LIMITS, cleanText, normAgentKey, formatCode, todayIn } from '../src/lib/elite.js';
+import { KEYS, NOT_ON_PLAN } from './_elite-core.js';
+import { LIMITS, AGENT_SCOPE_IDS, cleanScopes, cleanText, normAgentKey, formatCode, todayIn } from '../src/lib/elite.js';
 import { createSession, SUPPORTED_PROTOCOL_VERSIONS } from '../mcp/lib/protocol.js';
 import { TOOLS, toolsFor, callTool, instructionsFor } from '../mcp/lib/tools.js';
 import { createAgentClient } from '../mcp/lib/client.js';
@@ -60,17 +64,34 @@ export const TTL = {
 };
 /* Registration and token requests come from the assistants' own servers, so
    their per-address limits are per platform address, not per member: they are
-   set for abuse from one address, not for one person's use. */
+   set for abuse from one address, not for one person's use.
+
+   Registrations are counted per IPv4 address or per IPv6 /48 (a site is often
+   given a /56: counted by /64, that was 256 separate limits). Two kinds:
+   - exactly Claude's or ChatGPT's callback (KNOWN_CALLBACKS, every one of its
+     redirect_uris): these come from those platforms' own servers, one per
+     member connecting, so their limit stays where it was, 120 an hour, and
+     they are never refused by the day's cap below. Filling that cap therefore
+     cannot stop a real Claude or ChatGPT member connecting (review, M2).
+   - anything else, 20 an hour: a program on the member's own computer
+     registers once per attempt to connect, so 20 an hour covers retries and
+     several programs. At 20 an hour one address or /48 can fill at most 480
+     of the day's 20,000 (2.4%), so filling the cap takes about 42 of them. */
 export const RATE = {
-  registerPerIp: 120, // an hour, every attempt
-  registerPerDay: 20000, // across everyone, counting only registrations that pass validation; it bounds what a day of unused registrations can store
+  registerPerIp: 20, // an hour, every attempt that is not exactly a known callback, per IPv4 address or IPv6 /48
+  registerKnownPerIp: 120, // an hour, registrations whose return addresses are exactly Claude's or ChatGPT's callback
+  registerPerDay: 20000, // across everyone, counting only registrations that pass validation and are not known callbacks; it bounds what a day of unused registrations can store
   authorizePerIp: 60, // an hour
+  pagePerIp: 120, // an hour: connect pages loaded (two for every authorization allowed above, for reloads)
   tokenPerIp: 3000, // an hour, every attempt
   tokenPerClient: 120, // an hour, per registered app, counting only requests that carry a real code or refresh token for it
   signinPerIp: 20, // an hour: typing a sync code on the connect page
   signinPerRequest: 8, // tries on one connect page
+  pairCodesPerIp: 20, // an hour: pairing codes made from one address (a third of the authorizations it may start)
+  pairCodesPerRequest: 5, // pairing codes for one connect page (each reload or "Approve on my phone" replaces the last)
   pairPerIp: 30, // an hour: looking up, approving or turning down a pairing code
   pairPerMember: 30, // a day, the same
+  confirmTries: 5, // confirmation numbers typed on one connect page before the request ends (one in 200,000 for a guesser)
   pollPerRequest: 500, // the connect page checking whether the phone approved
   mcpPerLink: 300, // an hour: requests to /mcp by one assistant
   batchMax: 10, // messages in one JSON-RPC batch (older protocol versions only)
@@ -115,6 +136,36 @@ const PAGE_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 /** The address a request came from, as api/elite.js has always read it. */
 export const ipOf = (req) =>
   String((req.headers && req.headers['x-forwarded-for']) || (req.socket && req.socket.remoteAddress) || 'unknown').split(',')[0].trim();
+
+/** Roughly where a request came from, as Vercel's edge works it out from the
+ *  address: the city (URL-encoded in its header) and the two-letter country.
+ *  Read only for the connect page asking for a pairing code, kept only on that
+ *  request's record (15 minutes at most), shown only on the member's phone,
+ *  and never logged. Null where the headers are absent (local runs). */
+export function placeOf(req) {
+  const h = (req && req.headers) || {};
+  const one = (v) => (Array.isArray(v) ? v[0] : v);
+  let city = '';
+  const rawCity = one(h['x-vercel-ip-city']);
+  if (typeof rawCity === 'string' && rawCity) {
+    try { city = cleanText(decodeURIComponent(rawCity), 60); } catch { city = ''; }
+  }
+  const rawCountry = one(h['x-vercel-ip-country']);
+  const country = typeof rawCountry === 'string' && /^[A-Za-z]{2}$/.test(rawCountry.trim()) ? rawCountry.trim().toUpperCase() : '';
+  return city || country ? { city: city || null, country: country || null } : null;
+}
+const REGION = (() => { try { return new Intl.DisplayNames(['en'], { type: 'region' }); } catch { return null; } })();
+/** "São Paulo, Brazil", "Brazil", or null when nothing is known. */
+export function placeText(place) {
+  if (!place || typeof place !== 'object') return null;
+  const city = cleanText(place.city, 60);
+  const cc = typeof place.country === 'string' && /^[A-Z]{2}$/.test(place.country) ? place.country : '';
+  let country = cc;
+  if (cc && REGION) { try { country = REGION.of(cc) || cc; } catch { country = cc; } }
+  const parts = [city, country].filter(Boolean);
+  return parts.length ? parts.join(', ') : null;
+}
+const cleanPlace = (p) => (p && typeof p === 'object' ? placeOf({ headers: { 'x-vercel-ip-city': p.city ? encodeURIComponent(String(p.city)) : undefined, 'x-vercel-ip-country': p.country || undefined } }) : null);
 
 /** A redirect URI a client may register: https anywhere, or http on loopback
  *  (Claude Code and other programs on the member's own computer). Parsed, and
@@ -221,7 +272,9 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
   const nowS = () => Math.floor(now() / 1000);
   const hour = () => new Date(now()).toISOString().slice(0, 13);
   const day = () => new Date(now()).toISOString().slice(0, 10);
-  const who = (ip) => sha(addressBucket(ip || 'unknown')).slice(0, 16);
+  // per-address counters hold a keyed hash of the address (_elite-core.js addressKeyOf), never the address
+  const who = (ip) => core.addressKeyOf(ip, 'connector');
+  const whoRegisters = (ip) => core.addressKeyOf(ip, 'oreg', 48);
   const limit = (what, key, cap, period = hour()) => core.hit(KEYS.quota(what, key, period), cap);
   const fail = (what) => { try { log.error(`connector: ${what}`); } catch { /* logging never breaks a request */ } };
 
@@ -251,12 +304,14 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
   async function register(req, res) {
     if (req.method !== 'POST') return send(res, 405, null, { Allow: 'POST' });
     const ip = ipOf(req);
-    if (!(await limit('oreg', who(ip), RATE.registerPerIp))) {
+    const m = formOf(req);
+    const uris = Array.isArray(m.redirect_uris) ? m.redirect_uris : null;
+    // exactly Claude's or ChatGPT's callback, every one of them: whole strings, own keys only
+    const known = !!uris && uris.length > 0 && uris.every((u) => typeof u === 'string' && Object.prototype.hasOwnProperty.call(KNOWN_CALLBACKS, u));
+    if (!(await limit(known ? 'oregk' : 'oreg', whoRegisters(ip), known ? RATE.registerKnownPerIp : RATE.registerPerIp))) {
       return send(res, 429, { error: 'too_many_requests', error_description: 'Too many registrations from here. Try again later.' }, NO_STORE);
     }
-    const m = formOf(req);
     const bad = (error, why) => send(res, 400, { error, error_description: why }, NO_STORE);
-    const uris = Array.isArray(m.redirect_uris) ? m.redirect_uris : null;
     if (!uris || !uris.length || uris.length > 5) return bad('invalid_redirect_uri', 'Register between one and five redirect_uris.');
     if (!uris.every(redirectAllowed)) return bad('invalid_redirect_uri', 'Every redirect_uri must be https, or http on localhost, with no fragment.');
     const grants = m.grant_types === undefined ? ['authorization_code', 'refresh_token'] : m.grant_types;
@@ -265,7 +320,8 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
     }
     const types = m.response_types === undefined ? ['code'] : m.response_types;
     if (!Array.isArray(types) || !types.every((t) => t === 'code')) return bad('invalid_client_metadata', 'Only response_type "code" is supported.');
-    if (!(await limit('oreg', 'all', RATE.registerPerDay, day()))) {
+    // Claude's and ChatGPT's own registrations never count here, so nobody can use the day up on them
+    if (!known && !(await limit('oreg', 'all', RATE.registerPerDay, day()))) {
       return send(res, 429, { error: 'too_many_requests', error_description: 'MacroForge is not taking new connections right now. Try again later.' }, NO_STORE);
     }
     const id = `mfc_${randomBytes(16).toString('hex')}`;
@@ -309,7 +365,13 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
        trusted enough to send the browser back to, so the member gets a page. */
     if (!client || typeof p.redirect_uri !== 'string' || !client.redirectUris.includes(p.redirect_uri)) return invalid();
     const state = typeof p.state === 'string' ? p.state : undefined;
-    const back = (error, description) => send(res, 302, null, { ...NO_STORE, Location: backTo(p.redirect_uri, { error, error_description: description, state }) });
+    /* An error goes back to the app's return address only once that app has
+       completed a sign-in (client.used, set when it first gets tokens).
+       Anyone can register any https address, so before that, sending errors
+       there would make this an open redirect to it (review, L1). */
+    const back = (error, description) => (client.used
+      ? send(res, 302, null, { ...NO_STORE, Location: backTo(p.redirect_uri, { error, error_description: description, state }) })
+      : invalid());
     if (state !== undefined && state.length > 2048) return back('invalid_request', 'state is too long');
     if (p.response_type !== 'code') return back('unsupported_response_type', 'Only response_type=code is supported.');
     if (p.code_challenge_method !== 'S256' || typeof p.code_challenge !== 'string' || !PKCE_RE.test(p.code_challenge)) {
@@ -345,16 +407,21 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
      the request was just answered. Released if the approval it guards fails. */
   const claim = async (tHash, rec) => (await redis('SET', KEYS.oauthClaim(tHash), '1', 'NX', 'EX', Math.max(1, rec.exp - nowS()))) === 'OK';
   const release = (tHash) => redis('DEL', KEYS.oauthClaim(tHash));
-  /** After an error past the claim: nothing half-made stays behind, and the request can be answered again. */
+  /** After an error past the claim: nothing half-made stays behind, and the
+   *  request can be answered again. Only a link this request created is
+   *  removed: a reconnect that reused the member's existing assistant leaves
+   *  it in place (review, M1). */
   const undo = async (tHash, made) => {
-    try { if (made && made.status === 200 && made.link) await core.removeAgentLink(made.link.id); } catch { /* the caller's error is what gets reported */ }
-    try { await release(tHash); } catch { /* the claim lapses with the request */ }
+    try { if (made && made.status === 200 && made.link && made.created === true) await core.removeAgentLink(made.link.id); } catch { /* the caller's error is what gets reported */ }
+    try { if (tHash) await release(tHash); } catch { /* the claim lapses with the request */ }
   };
   const BUSY = R(409, { error: 'This request is being answered right now, perhaps on your phone. Wait a moment, then try again.', reason: 'busy' });
   /** What the phone is shown for a pairing code. Unlike Approve on the page
    *  itself, nothing proves who holds the page showing the code: its way back
-   *  goes to that page, not through the return address. So no maker is vouched
-   *  for, and the assistant is named by its return address. */
+   *  goes to that page, not through the return address, and whoever holds it
+   *  can read the code out of what it is given. So no maker is vouched for and
+   *  the return address is not offered as reassurance; the assistant is
+   *  labelled by that address only so the member can tell it apart later. */
   const codeView = (client) => ({ ...client, brand: null, company: null, label: client.host, viaCode: true });
   const deniedBack = (rec) => backTo(rec.redirectUri, { error: 'access_denied', error_description: 'The member did not approve the connection.', state: rec.state ?? undefined });
   /** Looking up, approving or turning down a pairing code: one budget per address and per member. */
@@ -392,6 +459,7 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
     /** What the page shows: who is asking and where they would be sent back. */
     async 'connect.request'(body, ctx) {
       if (!sameOrigin(ctx)) return CROSS;
+      if (!(await limit('opage', who(ctx.ip), RATE.pagePerIp))) return R(429, { error: 'Too many connect pages opened from here. Wait a few minutes, then reload this page.', reason: 'limit' });
       const rec = await requestOf(body.t);
       if (!rec || rec.status !== 'pending') return GONE;
       return R(200, pageView(rec));
@@ -442,8 +510,10 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
       }
     },
 
-    /** Cancel: back to the assistant with access_denied, and nothing left
-     *  approved — an approval already made on the phone is taken back. */
+    /** Cancel: back to the assistant with access_denied, and nothing
+     *  connected. An approval made on the phone connects nothing until its
+     *  number is typed on this page, so there is nothing to take back; this
+     *  never removes an assistant (review, M1). */
     async 'connect.deny'(body, ctx) {
       if (!sameOrigin(ctx)) return CROSS;
       const tHash = sha(body.t);
@@ -452,11 +522,12 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
       if (rec.status === 'pending' && !(await claim(tHash, rec))) return BUSY;
       if (Number(await redis('DEL', KEYS.oauthRequest(tHash))) !== 1) return GONE;
       if (rec.pairHash) await redis('DEL', KEYS.oauthPair(rec.pairHash));
-      if (rec.status === 'approved' && rec.linkId) await core.removeAgentLink(rec.linkId);
+      await redis('DEL', KEYS.oauthConfirmTries(tHash));
       return R(200, { redirect: deniedBack(rec) });
     },
 
-    /** Approve on the phone instead: a short code for the app. */
+    /** Approve on the phone instead: a short code for the app. Records roughly
+     *  where this page was opened (placeOf), for the phone to show. */
     async 'connect.pair'(body, ctx) {
       if (!sameOrigin(ctx)) return CROSS;
       const t = body.t;
@@ -465,6 +536,9 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
       /* held while its code changes, so an answer from the phone can't land
          between the read and the write and be written over */
       const tHash = sha(t);
+      if (!(await limit('opairc', who(ctx.ip), RATE.pairCodesPerIp)) || !(await limit('opairc', tHash.slice(0, 16), RATE.pairCodesPerRequest, 'req'))) {
+        return R(429, { error: 'Too many codes asked for. Wait a while, then try again.', reason: 'limit' });
+      }
       if (!(await claim(tHash, first))) return BUSY;
       try {
         const rec = await requestOf(t);
@@ -478,14 +552,18 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
         }
         if (!code) return R(503, { error: 'Couldn’t make a code. Try again.' });
         const exp = Math.min(rec.exp, nowS() + TTL.pair);
-        await saveRequest(t, { ...rec, pairHash: sha(code), pairExp: exp });
+        const place = cleanPlace(ctx.place);
+        const { place: _old, ...kept } = rec;
+        await saveRequest(t, { ...kept, pairHash: sha(code), pairExp: exp, ...(place ? { place } : {}) });
         return R(200, { pairing: true, code, expiresAt: new Date(exp * 1000).toISOString() });
       } finally {
         await release(tHash);
       }
     },
 
-    /** The page asking whether the phone has answered. */
+    /** The page asking whether the phone has answered. An approval on the
+     *  phone never hands this page the way back: the page is told to ask for
+     *  the confirmation number instead (connect.confirm). */
     async 'connect.poll'(body, ctx) {
       if (!sameOrigin(ctx)) return CROSS;
       const t = body.t;
@@ -493,13 +571,54 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
       if (!rec) return GONE;
       if (!(await limit('opoll', sha(t).slice(0, 16), RATE.pollPerRequest, 'req'))) return GONE;
       if (rec.status === 'pending') return R(200, { status: 'pending' });
-      // approved or denied on the phone: exactly one poll gets the way back
+      if (rec.status === 'confirm') return R(200, { status: 'confirm' });
+      if (rec.status !== 'denied') return GONE;
+      // turned down on the phone: exactly one poll gets the way back
       if (Number(await redis('DEL', KEYS.oauthRequest(sha(t)))) !== 1) return GONE;
-      if (rec.status === 'approved') {
-        if (!(await core.agentLinkById(rec.linkId))) return GONE; // removed in the seconds between
-        return R(200, { status: 'approved', redirect: await issueCode(rec, rec.linkId) });
-      }
       return R(200, { status: 'denied', redirect: deniedBack(rec) });
+    },
+
+    /** The number the phone showed after Approve, typed on this page. Only the
+     *  page the member opened, held by the person holding the phone, can
+     *  finish: someone who got the pairing code out of a member still needs
+     *  this number, which the phone tells them never to read out or send.
+     *  RATE.confirmTries tries, then the request ends with nothing connected.
+     *  The assistant is made only now, so an approval that is never confirmed
+     *  leaves nothing behind. */
+    async 'connect.confirm'(body, ctx) {
+      if (!sameOrigin(ctx)) return CROSS;
+      const t = body.t;
+      const rec = await requestOf(t);
+      if (!rec || rec.status !== 'confirm' || !rec.approval || typeof rec.confirmHash !== 'string') return GONE;
+      const tHash = sha(t);
+      const triesKey = KEYS.oauthConfirmTries(tHash);
+      const n = Number(await redis('INCR', triesKey));
+      if (n === 1) await redis('EXPIRE', triesKey, Math.max(1, rec.exp - nowS()));
+      const typed = String(body.number ?? '').replace(/\D/g, '');
+      const got = Buffer.from(sha(`confirm|${typed}`));
+      const want = Buffer.from(rec.confirmHash);
+      const right = typed.length === 6 && got.length === want.length && timingSafeEqual(got, want);
+      if (n > RATE.confirmTries || (!right && n >= RATE.confirmTries)) {
+        await redis('DEL', KEYS.oauthRequest(tHash), triesKey);
+        return R(410, { error: 'That number didn’t match, so this request has ended and nothing was connected. If you started it yourself, go back to your assistant and connect again.', reason: 'confirm-ended' });
+      }
+      if (!right) {
+        const left = RATE.confirmTries - n;
+        return R(400, { error: `That isn’t the number your phone shows. ${left} ${left === 1 ? 'try' : 'tries'} left.`, reason: 'confirm', triesLeft: left });
+      }
+      // exactly one caller takes the request
+      if (Number(await redis('DEL', KEYS.oauthRequest(tHash))) !== 1) return GONE;
+      await redis('DEL', triesKey);
+      let made = null;
+      try {
+        const shown = codeView(rec.client);
+        made = await core.approveConnectorAgent(rec.approval.h, { clientId: rec.clientId, host: shown.host, name: shown.label, via: 'code', scopes: rec.approval.scopes, tz: rec.approval.tz });
+        if (made.status !== 200) return R(made.status, { error: `${made.body.error} Nothing was connected: go back to your assistant and connect again.`, reason: 'failed' });
+        return R(200, { redirect: await issueCode(rec, made.link.id), assistant: made.body.agent });
+      } catch (err) {
+        await undo(null, made);
+        throw err;
+      }
     },
 
     /* ---- in the app: Settings → AI assistants → Approve a connection ---- */
@@ -510,8 +629,18 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
       const found = await pairing(body.pairCode);
       if (!found) return PAIR_GONE;
       const allowed = await core.agentAllowed(h);
-      return R(200, { ...pageView(found.rec), client: codeView(found.rec.client), allowed, assistants: await core.agentCount(h), max: LIMITS.agentsPerMember, ...(allowed ? {} : { message: NOT_ON_PLAN.connect }) });
+      return R(200, {
+        ...pageView(found.rec), client: codeView(found.rec.client),
+        // where the page showing this code was opened, as Vercel places its address; null when unknown
+        openedIn: placeText(found.rec.place),
+        allowed, assistants: await core.agentCount(h), max: LIMITS.agentsPerMember, ...(allowed ? {} : { message: NOT_ON_PLAN.connect }),
+      });
     },
+    /** Approve on the phone. Nothing is connected yet: the phone is given a
+     *  six-digit number to type on the connect page the member opened, and
+     *  only that (connect.confirm) makes the assistant and sends the page on.
+     *  Whoever holds a page they talked a member into approving does not get
+     *  the number, so they get nothing (review, H1). */
     async 'member.pairApprove'(body, ctx) {
       const h = core.memberKeyOf(body);
       if (!h) return R(400, { error: 'bad code' });
@@ -520,25 +649,24 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
       if (!found) return PAIR_GONE;
       if (!(await core.synced(h))) return R(409, { error: 'Turn on device sync first, so the assistant has something to read.' });
       if (!(await core.agentAllowed(h))) return notAllowed;
+      // what the assistant will be made with on confirmation, checked now so the phone hears about a problem
+      const scopes = cleanScopes(body.scopes, AGENT_SCOPE_IDS);
+      if (!scopes.length) return R(400, { error: 'Choose at least one thing the assistant can see or do.' });
+      if ((await core.agentCount(h)) >= LIMITS.agentsPerMember) return R(409, { error: `You can connect up to ${LIMITS.agentsPerMember} assistants. Remove one first.`, reason: 'full' });
       // one answer per request: this, the page's own Approve, or a Cancel
       if (!(await claim(found.tHash, found.rec))) return R(404, { error: 'That request was just answered.' });
-      let made = null;
       try {
         const cur = parse(await redis('GET', KEYS.oauthRequest(found.tHash))); // as it stands now that this caller holds it
         if (!cur || cur.status !== 'pending' || cur.pairHash !== found.pairHash || !(cur.exp > nowS())) { await release(found.tHash); return PAIR_GONE; }
         await redis('DEL', KEYS.oauthPair(found.pairHash));
-        const shown = codeView(cur.client);
-        made = await core.approveConnectorAgent(h, { clientId: cur.clientId, host: shown.host, name: shown.label, via: 'code', scopes: body.scopes, tz: body.tz });
-        if (made.status !== 200) {
-          await redis('SET', KEYS.oauthPair(found.pairHash), found.tHash, 'EX', Math.max(1, cur.pairExp - nowS()));
-          await release(found.tHash);
-          return R(made.status, made.body);
-        }
-        const { pairHash, pairExp, ...rest } = cur;
-        await redis('SET', KEYS.oauthRequest(found.tHash), JSON.stringify({ ...rest, status: 'approved', linkId: made.link.id }), 'EX', Math.max(1, rest.exp - nowS()));
-        return R(200, { ok: true, agent: made.body.agent });
+        const number = String(randomInt(0, 1_000_000)).padStart(6, '0');
+        // the place is dropped here: it was only for the phone to check before approving
+        const { pairHash, pairExp, place, ...rest } = cur;
+        const tz = typeof body.tz === 'string' ? body.tz.slice(0, 64) : null;
+        await redis('SET', KEYS.oauthRequest(found.tHash), JSON.stringify({ ...rest, status: 'confirm', confirmHash: sha(`confirm|${number}`), approval: { h, scopes, tz } }), 'EX', Math.max(1, rest.exp - nowS()));
+        return R(200, { ok: true, confirm: number, expiresAt: new Date(rest.exp * 1000).toISOString() });
       } catch (err) {
-        await undo(found.tHash, made);
+        await undo(found.tHash, null);
         throw err;
       }
     },
@@ -582,18 +710,35 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
   const tokenError = (res, status, error, description) => send(res, status, { error, error_description: description }, NO_STORE);
   const clientBudget = (clientId) => limit('otokc', sha(clientId).slice(0, 16), RATE.tokenPerClient);
 
-  async function issueTokens(link, clientId) {
+  /** A token pair for a link, under the revocation generation `gen` the
+   *  grant read before it spent its code or refresh token. If the link's
+   *  tokens were revoked meanwhile (a replay noticed by a request running at
+   *  the same moment), the pair is deleted again and null comes back: the
+   *  revocation must cover the request that raced it, not only the tokens it
+   *  could see (review, L2). */
+  async function issueTokens(link, client, gen) {
     const access = token('mfat_');
     const refresh = token('mfrt_');
     const at = KEYS.oauthAccess(sha(access));
     const rt = KEYS.oauthRefresh(sha(refresh));
-    await redis('SET', at, JSON.stringify({ linkId: link.id, clientId, resource: RESOURCE, exp: nowS() + TTL.access }), 'EX', TTL.access);
-    await redis('SET', rt, JSON.stringify({ linkId: link.id, clientId, at, exp: nowS() + TTL.refresh }), 'EX', TTL.refresh);
+    await redis('SET', at, JSON.stringify({ linkId: link.id, clientId: client.id, resource: RESOURCE, gen, exp: nowS() + TTL.access }), 'EX', TTL.access);
+    await redis('SET', rt, JSON.stringify({ linkId: link.id, clientId: client.id, at, gen, exp: nowS() + TTL.refresh }), 'EX', TTL.refresh);
     await redis('SADD', KEYS.oauthTokensOf(link.id), at, rt);
     await redis('EXPIRE', KEYS.oauthTokensOf(link.id), TTL.refresh);
-    await redis('EXPIRE', KEYS.oauthClient(clientId), TTL.clientUsed);
+    if ((await core.tokenGeneration(link.id)) !== gen) {
+      await redis('DEL', at, rt);
+      await redis('SREM', KEYS.oauthTokensOf(link.id), at, rt);
+      return null;
+    }
+    // the generation outlives every token issued under it (no-op while it is still 0)
+    await redis('EXPIRE', KEYS.oauthGen(link.id), TTL.refresh);
+    /* the app has now completed a sign-in: from here on, errors may go back
+       to its return address (authorize, L1) */
+    if (client.used) await redis('EXPIRE', KEYS.oauthClient(client.id), TTL.clientUsed);
+    else await redis('SET', KEYS.oauthClient(client.id), JSON.stringify({ ...client, used: true }), 'EX', TTL.clientUsed);
     return { access_token: access, token_type: 'Bearer', expires_in: TTL.access, refresh_token: refresh };
   }
+  const REVOKED = 'This connection was revoked while it was being renewed, because the same sign-in was used twice. Connect again.';
 
   async function tokenEndpoint(req, res) {
     if (req.method !== 'POST') return send(res, 405, null, { Allow: 'POST' });
@@ -621,6 +766,8 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
       }
       // counted only for a real code of this app, so nobody else can use up its budget
       if (rec.clientId === client.id && !(await clientBudget(client.id))) return tokenError(res, 429, 'temporarily_unavailable', 'Too many requests for this app. Try again shortly.');
+      // read before the code is spent: a replay that revokes after this point kills what this issues too
+      const gen = await core.tokenGeneration(rec.linkId);
       // spend it now, whatever happens next: a code is tried at most once
       if ((await redis('SET', KEYS.oauthCodeUsed(h), JSON.stringify({ linkId: rec.linkId }), 'NX', 'EX', TTL.spent)) !== 'OK') {
         await core.revokeAgentTokens(rec.linkId);
@@ -637,7 +784,9 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
       if (got.length !== want.length || !timingSafeEqual(got, want)) return tokenError(res, 400, 'invalid_grant', 'code_verifier does not match the code_challenge (PKCE).');
       const link = await core.agentLinkById(rec.linkId);
       if (!link) return tokenError(res, 400, 'invalid_grant', 'The member removed this assistant. Connect again.');
-      return send(res, 200, await issueTokens(link, client.id), NO_STORE);
+      const issued = await issueTokens(link, client, gen);
+      if (!issued) return tokenError(res, 400, 'invalid_grant', REVOKED);
+      return send(res, 200, issued, NO_STORE);
     }
 
     if (grant === 'refresh_token') {
@@ -654,6 +803,8 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
         return tokenError(res, 400, 'invalid_grant', 'This refresh token is not valid. Connect again.');
       }
       if (rec.clientId === client.id && !(await clientBudget(client.id))) return tokenError(res, 429, 'temporarily_unavailable', 'Too many requests for this app. Try again shortly.');
+      // read before this refresh token is spent (see the code grant above)
+      const gen = await core.tokenGeneration(rec.linkId);
       if ((await redis('SET', KEYS.oauthRefreshUsed(h), JSON.stringify({ linkId: rec.linkId }), 'NX', 'EX', TTL.reuseWindow)) !== 'OK') {
         await core.revokeAgentTokens(rec.linkId);
         return tokenError(res, 400, 'invalid_grant', 'This refresh token was already used. Connect again.');
@@ -664,9 +815,13 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
       await redis('SREM', KEYS.oauthTokensOf(rec.linkId), ...retired);
       if (!(rec.exp > nowS())) return tokenError(res, 400, 'invalid_grant', 'This refresh token has expired. Connect again.');
       if (rec.clientId !== client.id) return tokenError(res, 400, 'invalid_grant', 'This refresh token was issued to another app.');
+      // issued before a revocation it survived only by being written after it
+      if (Number(rec.gen) !== gen) return tokenError(res, 400, 'invalid_grant', REVOKED);
       const link = await core.agentLinkById(rec.linkId);
       if (!link) return tokenError(res, 400, 'invalid_grant', 'The member removed this assistant. Connect again.');
-      return send(res, 200, await issueTokens(link, client.id), NO_STORE);
+      const issued = await issueTokens(link, client, gen);
+      if (!issued) return tokenError(res, 400, 'invalid_grant', REVOKED);
+      return send(res, 200, issued, NO_STORE);
     }
 
     return tokenError(res, 400, 'unsupported_grant_type', 'Use authorization_code or refresh_token.');
@@ -699,6 +854,8 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
     if (!presented.startsWith('mfat_')) return { error: 'invalid_token', why: 'Unknown token.' };
     const rec = parse(await redis('GET', KEYS.oauthAccess(sha(presented))));
     if (!rec || !(rec.exp > nowS()) || rec.resource !== RESOURCE) return { error: 'invalid_token', why: 'The access token is not valid or has expired.' };
+    // revoked after it was issued, even if its record outlived the revocation (a refresh racing a replay)
+    if (Number(rec.gen) !== (await core.tokenGeneration(rec.linkId))) return { error: 'invalid_token', why: 'This connection was revoked. Connect MacroForge again.' };
     const link = await core.agentLinkById(rec.linkId);
     return link ? { link } : { error: 'invalid_token', why: 'The member removed this assistant in MacroForge.' };
   }

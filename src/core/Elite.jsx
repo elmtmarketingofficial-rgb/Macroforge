@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { T, MACROS, MK, mono } from './tokens';
 import { Card, Label, Modal, PrimaryBtn, Chip, NumField, TextField, Select, MIcon } from './App.jsx';
-import { SCOPES, AGENT_SCOPES, GROCERY_CATEGORIES, activeAssignments, describeAccess, agentLabel, shareSummary, calsFrom, num } from '../lib/elite.js';
+import { SCOPES, AGENT_SCOPES, GROCERY_CATEGORIES, activeAssignments, describeAccess, agentLabel, shareSummary, calsFrom, num, redeemElite } from '../lib/elite.js';
 import { todayISO, fmtDate } from '../lib/engine';
 import { makeSyncCode } from '../lib/sync';
 
@@ -37,7 +37,7 @@ const shortDate = (iso) => { try { return new Date(iso).toLocaleDateString(undef
 /* whose daily targets a client is on, as the trainer sees it; another trainer is never named */
 const whoseTargets = (t) => (t.source === 'trainer' ? (t.byYou ? 'your targets' : 'another trainer’s targets') : 'their own targets');
 const Err = ({ children }) => (children ? <div className="text-xs mt-2" style={{ color: '#ff8a8a', lineHeight: 1.5 }}>{children}</div> : null);
-const Note = ({ children, style }) => <div className="text-xs" style={{ color: T.faint, lineHeight: 1.55, ...style }}>{children}</div>;
+const Note = ({ children, style, ...rest }) => <div className="text-xs" {...rest} style={{ color: T.faint, lineHeight: 1.55, ...style }}>{children}</div>;
 function CodeInput({ value, onChange, placeholder, onEnter }) {
   return (
     <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} onKeyDown={(e) => e.key === 'Enter' && onEnter && onEnter()}
@@ -63,7 +63,7 @@ function CopyBtn({ text, label = 'copy' }) {
 
 /* ================= Settings → Elite ================= */
 const PENDING = 'mf2_elitePending'; // the sync code an Elite redeem is being tried against
-export function EliteModal({ open, onClose, syncCode, onCreateSync, elite, onRefresh }) {
+export function EliteModal({ open, onClose, syncCode, onCreateSync, elite, onRefresh, syncGuard }) {
   const [eliteCode, setEliteCode] = useState('');
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
@@ -81,25 +81,21 @@ export function EliteModal({ open, onClose, syncCode, onCreateSync, elite, onRef
   const redeem = async () => {
     if (!eliteCode.trim() || busy) return;
     setBusy('redeem'); setErr('');
-    // Elite lives on the sync code. A device without one gets one, but only
-    // once the code has worked: a mistyped code must not switch sync on. The
-    // code it tries is kept until then, so if the answer is lost after the
-    // server spent the Elite code, the retry finds Elite on that same code.
-    let code = syncCode;
-    if (!code) {
-      try { code = localStorage.getItem(PENDING) || ''; } catch {}
-      if (!code) { code = makeSyncCode(); try { localStorage.setItem(PENDING, code); } catch {} }
-    }
-    let r = await eliteApi('member.redeem', { code, eliteCode });
-    if (!r.ok && !syncCode && r.status === 404) {
-      const s = await eliteApi('member.status', { code });
-      if (s.ok && s.elite && s.elite.active) r = s;
-    }
+    // the rules are in src/lib/elite.js redeemElite; `still` turns false if this device is cleared or leaves sync meanwhile
+    const still = syncGuard ? syncGuard() : () => true;
+    const out = await redeemElite({
+      api: eliteApi, eliteCode, syncCode, makeCode: makeSyncCode, stillHere: still,
+      pending: {
+        get: () => { try { return localStorage.getItem(PENDING) || ''; } catch { return ''; } },
+        set: (c) => { try { localStorage.setItem(PENDING, c); } catch {} },
+      },
+    });
     setBusy('');
-    if (!r.ok) { setErr(r.error); return; }
-    if (!syncCode) { onCreateSync(code); try { localStorage.removeItem(PENDING); } catch {} }
+    if (out.dropped || !still()) return; // cleared or unlinked while the answer was out: write nothing back
+    if (out.error) { setErr(out.error); return; }
+    if (out.created) { onCreateSync(out.code); try { localStorage.removeItem(PENDING); } catch {} }
     setEliteCode('');
-    await onRefresh(code);
+    await onRefresh(out.code);
   };
   const lookup = async () => {
     if (!trainerCode.trim() || busy) return;
@@ -252,15 +248,20 @@ function AgentTicks({ scopes, onToggle }) {
   );
 }
 
-/** Who a connection request comes from, as far as its return address proves. */
-function ClientWho({ client }) {
+/** Who a connection request comes from, as far as its return address proves.
+ *  `openedIn` is where the page showing a pairing code was opened ("City,
+ *  Country"), or null when MacroForge couldn't tell. */
+function ClientWho({ client, openedIn }) {
   if (!client) return null;
-  /* a code from another device: MacroForge can't see who holds that page, so it vouches for no one */
+  /* a code from another device: MacroForge can't see who holds that page, so
+     it vouches for no one, and its return address is not offered as
+     reassurance (whoever holds the page can take what it is given) */
   if (client.viaCode) {
     return (
       <>
-        <Note style={{ color: T.muted }}>{client.name ? <>It calls itself “{client.name}” and </> : 'It '}returns to {client.host}.</Note>
-        <Note style={{ color: T.orange, marginTop: 6 }}>MacroForge can’t check who has the page showing this code open. Whoever does gets what you tick, so approve only a page you opened yourself, just now.</Note>
+        <Note style={{ color: T.orange }} data-pair-warning>Approve only if you opened this connect page yourself, on your own computer, in the last few minutes. MacroForge never asks for this code by message, call or email.</Note>
+        <Note style={{ color: T.text, marginTop: 6 }} data-pair-place>{openedIn ? <>This connect page was opened in {openedIn}. If that isn’t where you are, turn it down.</> : 'MacroForge couldn’t tell where this connect page was opened.'}</Note>
+        <Note style={{ color: T.muted, marginTop: 6 }}>MacroForge can’t check who has that page open: whoever does gets what you tick.{client.name ? <> It calls itself “{client.name}”.</> : null}</Note>
         {client.mismatch && <Note style={{ color: T.orange, marginTop: 6 }}>Careful: it uses a well-known name but returns to {client.host}, which is not that company’s address.</Note>}
       </>
     );
@@ -297,11 +298,12 @@ function PairApprove({ syncCode, onDone }) {
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
   const [done, setDone] = useState('');
+  const [confirmNumber, setConfirmNumber] = useState(''); // shown after Approve, for the connect page
   const toggle = (id) => setScopes((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
   const reset = () => { setFound(null); setScopes([]); setPairCode(''); setErr(''); };
   const lookup = async () => {
     if (busy || !pairCode.trim()) return;
-    setBusy('lookup'); setErr(''); setDone('');
+    setBusy('lookup'); setErr(''); setDone(''); setConfirmNumber('');
     const r = await eliteApi('member.pairLookup', { code: syncCode, pairCode });
     setBusy('');
     if (!r.ok) { setErr(r.error); return; }
@@ -313,9 +315,9 @@ function PairApprove({ syncCode, onDone }) {
     const r = await eliteApi('member.pairApprove', { code: syncCode, pairCode, scopes, tz: myZone() });
     setBusy('');
     if (!r.ok) { setErr(r.error); return; }
-    const who = found.client.label || 'The assistant';
     reset();
-    setDone(`Approved. ${who} finishes connecting on the other device.`);
+    // nothing is connected yet: it connects once this number is typed on the connect page
+    setConfirmNumber(String(r.confirm || ''));
     await onDone();
   };
   const deny = async () => {
@@ -331,7 +333,15 @@ function PairApprove({ syncCode, onDone }) {
   return (
     <div className="mt-4" data-pair-approve>
       <Label style={{ marginBottom: 6 }}>Approve a connection</Label>
-      {!found ? (
+      {confirmNumber ? (
+        <div className="rounded-xl p-3" data-pair-confirm style={{ background: T.bg, border: `1px solid ${T.borderHi}` }}>
+          <div className="text-sm" style={{ color: T.text, fontWeight: 700 }}>Almost done: nothing is connected yet.</div>
+          <Note style={{ marginTop: 6, color: T.text }}>Type this on the connect page you opened. Never read it out or send it to anyone.</Note>
+          <div data-confirm-number style={{ ...mono, fontSize: 30, fontWeight: 700, letterSpacing: '0.18em', color: T.lime, textAlign: 'center', margin: '12px 0' }}>{confirmNumber}</div>
+          <Note>If anyone asks you for this number, don’t give it: whoever types it gets what you ticked. Without it, nothing connects.</Note>
+          <div className="mt-3"><SmallBtn onClick={() => setConfirmNumber('')}>Done</SmallBtn></div>
+        </div>
+      ) : !found ? (
         <>
           <Note style={{ marginBottom: 8 }}>Connecting on a computer where MacroForge isn’t set up? Choose “Approve on my phone” on its MacroForge page, then enter the code it shows.</Note>
           <Note style={{ marginBottom: 8, color: T.orange }}>Only enter a code from a page you opened yourself, just now. MacroForge never asks for this code by message, email or call: anyone who sends you one is asking for your data.</Note>
@@ -342,8 +352,8 @@ function PairApprove({ syncCode, onDone }) {
         </>
       ) : (
         <div className="rounded-xl p-3" style={{ background: T.bg, border: `1px solid ${T.borderHi}` }}>
-          <div className="text-sm mb-1" style={{ color: T.text, fontWeight: 700 }}>Let {found.client.label || found.client.host} see and do:</div>
-          <ClientWho client={found.client} />
+          <div className="text-sm mb-1" style={{ color: T.text, fontWeight: 700 }}>{found.client.viaCode ? 'Let the assistant on that page see and do:' : `Let ${found.client.label || found.client.host} see and do:`}</div>
+          <ClientWho client={found.client} openedIn={found.openedIn} />
           {found.startedAt && <Note style={{ marginTop: 4 }}>Started {Math.max(0, Math.round((Date.now() - Date.parse(found.startedAt)) / 60000))} min ago. If you didn’t just start this yourself, turn it down.</Note>}
           {!found.allowed ? (
             <>
@@ -437,7 +447,7 @@ function KeyRoute({ syncCode, full, onRefresh }) {
   );
 }
 
-export function AssistantsModal({ open, onClose, syncCode, onCreateSync, elite, onRefresh }) {
+export function AssistantsModal({ open, onClose, syncCode, onCreateSync, elite, onRefresh, syncGuard }) {
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
@@ -461,8 +471,10 @@ export function AssistantsModal({ open, onClose, syncCode, onCreateSync, elite, 
   };
   const turnOnSync = () => {
     const code = onCreateSync();
+    // taken after the link is made: a clear or unlink from here on drops the status below
+    const still = syncGuard ? syncGuard() : () => true;
     // the first upload takes a moment; ask for the status once it has landed
-    setTimeout(() => onRefresh(code), 2500);
+    setTimeout(() => { if (still()) onRefresh(code); }, 2500);
   };
   return (
     <Modal open={open} onClose={onClose} title="AI assistants" icon={<Bot size={16} style={{ color: T.lime }} />}>

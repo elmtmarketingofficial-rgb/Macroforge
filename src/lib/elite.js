@@ -34,7 +34,10 @@ export const AGENT_SCOPES = [
   { id: 'log_workouts', kind: 'change', label: 'Log workouts', detail: 'added to your Train tab, marked as logged by the assistant.' },
   { id: 'add_shopping', kind: 'change', label: 'Add to your shopping list', detail: 'marked with the assistant’s name.' },
   { id: 'set_targets', kind: 'change', label: 'Set targets and goals, and leave notes', detail: 'shown on your Coach tab. You can always change your own targets back.' },
-  { id: 'plan_week', kind: 'change', label: 'Plan your week', detail: 'replace planned meals for those days and add the shopping list.' },
+  /* planning reads as well as changes: the planner answers, the meals a day,
+     and how many meals are planned on the days it plans (security review,
+     13 Dec 2026, L3) — so planning needs this too, and says so */
+  { id: 'plan_week', kind: 'change', label: 'Plan your week', detail: 'uses your planner answers (foods you never eat, budget, priorities, kitchen) and your meals a day to plan with you, sees how many meals are already planned on those days, and can replace them and add the shopping list.' },
 ];
 export const AGENT_SCOPE_IDS = AGENT_SCOPES.map((s) => s.id);
 
@@ -279,6 +282,8 @@ export function shareSummary(scopes, client = {}) {
   if (have.has('see_training')) kinds.push('your workouts');
   if (have.has('see_plan')) kinds.push('your meal plan, with the foods in it');
   if (have.has('see_groceries')) kinds.push('your shopping list and pantry');
+  // "Plan your week" reads too: what the planner uses, whatever else is ticked
+  if (have.has('plan_week')) kinds.push('your planner answers (foods you never eat, budget, priorities and kitchen), your meals a day and how many meals are already planned on the days it plans');
   const changes = [];
   if (have.has('log_workouts')) changes.push('log workouts');
   if (have.has('add_shopping')) changes.push('add to your shopping list');
@@ -286,8 +291,9 @@ export function shareSummary(scopes, client = {}) {
   if (have.has('plan_week')) changes.push('plan your week, replacing the planned meals for those days and adding the shopping list');
   const join = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
   /* approved with a code on the phone, nothing proves who holds the page
-     showing it: say so, rather than name a company */
-  const to = client.viaCode ? `whoever has the page showing your code open (it says it returns to ${client.host || 'an unknown address'})`
+     showing it: say so, rather than name a company or offer its return
+     address as reassurance */
+  const to = client.viaCode ? 'whoever has the connect page showing your code open'
     : client.company ? client.company : client.local ? 'a program on this computer' : `the service at ${client.host || 'an unknown address'}`;
   // a name is used only when the return address proves it; otherwise what it is
   const who = client.viaCode ? 'It' : client.brand || (client.local ? 'This program' : 'This app');
@@ -316,6 +322,7 @@ export function describeAccess(links, agents) {
     if (scopes.has('see_training')) see.push('your workouts');
     if (scopes.has('see_plan')) see.push('your meal plan (with the foods in it)');
     if (scopes.has('see_groceries')) see.push('your shopping list and pantry');
+    if (scopes.has('plan_week')) see.push('your planner answers');
     const change = [];
     if (scopes.has('log_workouts')) change.push('log workouts');
     if (scopes.has('add_shopping')) change.push('add to your shopping list');
@@ -583,4 +590,35 @@ export function summarizeMember(blob, { scopes, trainerId, linkedTrainerIds, eli
     .sort((a, b) => atOf(b.at) - atOf(a.at))
     .map((a) => ({ id: a.id, kind: a.kind, data: a.data, at: a.at }));
   return out;
+}
+
+/** Settings → Elite → "Use code", as the app runs it (Elite.jsx EliteModal).
+ *  Elite lives on a sync code. A device without one gets one, but only once
+ *  the Elite code has worked: a mistyped code must not switch sync on. The
+ *  code it tries is kept (`pending`) until then, so if the answer is lost
+ *  after the server spent the Elite code, the retry finds Elite on that same
+ *  code.
+ *
+ *  `stillHere()` is false once this device has left sync or been cleared
+ *  since the redeem began (App.jsx syncGuard). An answer arriving after that
+ *  is dropped: nothing is written back — no sync link, no Elite state — so
+ *  "Clear this device" stays cleared (privacy branch leftover, 13 Dec 2026).
+ *
+ *  Returns {dropped}, {error} or {ok, code, created}; `created` means the
+ *  caller should link this device to `code` (it had no sync code). */
+export async function redeemElite({ api, eliteCode, syncCode, pending, makeCode, stillHere = () => true }) {
+  let code = syncCode;
+  if (!code) {
+    code = pending.get() || '';
+    if (!code) { code = makeCode(); pending.set(code); }
+  }
+  let r = await api('member.redeem', { code, eliteCode });
+  if (!stillHere()) return { dropped: true };
+  if (!r.ok && !syncCode && r.status === 404) {
+    const s = await api('member.status', { code });
+    if (!stillHere()) return { dropped: true };
+    if (s.ok && s.elite && s.elite.active) r = s;
+  }
+  if (!r.ok) return { error: r.error };
+  return { ok: true, code, created: !syncCode };
 }

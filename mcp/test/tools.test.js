@@ -8,7 +8,9 @@ import { engine, eliteLib } from '../lib/app.js';
 import { makeServer, makePayload, CODE } from './fixture.js';
 
 const TODAY = engine.todayISO();
-const READS = ['macroforge_status', 'macroforge_targets', 'macroforge_daily_intake', 'macroforge_weight_and_tdee', 'macroforge_training_log', 'macroforge_adherence', 'macroforge_meal_plan', 'macroforge_grocery_list', 'macroforge_plan_week', 'macroforge_swap_meal'];
+const READS = ['macroforge_status', 'macroforge_targets', 'macroforge_daily_intake', 'macroforge_weight_and_tdee', 'macroforge_training_log', 'macroforge_adherence', 'macroforge_meal_plan', 'macroforge_grocery_list'];
+// planning reads the member's planner answers, so it needs "Plan your week" (security review, 13 Dec 2026, L3)
+const PLANS = ['macroforge_plan_week', 'macroforge_swap_meal'];
 const ALL_SEE = ['see_food', 'see_weight', 'see_training', 'see_plan', 'see_groceries'];
 
 async function ctxFor(scopes, opts = {}) {
@@ -27,7 +29,9 @@ describe('which tools exist for a key', () => {
     expect(toolsFor([]).map((t) => t.name)).toEqual(READS);
     expect(toolsFor(['log_workouts']).map((t) => t.name)).toEqual([...READS, 'macroforge_log_workout']);
     expect(toolsFor(['set_targets']).map((t) => t.name)).toEqual([...READS, 'macroforge_set_targets', 'macroforge_add_goal_or_note']);
-    expect(toolsFor(['plan_week']).map((t) => t.name)).toEqual([...READS, 'macroforge_save_week']);
+    expect(toolsFor(['plan_week']).map((t) => t.name)).toEqual([...READS, ...PLANS, 'macroforge_save_week']);
+    // control: every other permission at once still lists neither planning tool
+    expect(toolsFor(eliteLib.AGENT_SCOPE_IDS.filter((s) => s !== 'plan_week')).map((t) => t.name)).toEqual(expect.not.arrayContaining(PLANS));
     expect(toolsFor(eliteLib.AGENT_SCOPE_IDS)).toHaveLength(TOOLS.length);
   });
   it('there is no tool to log food, delete anything, or change permissions', () => {
@@ -178,7 +182,7 @@ describe('writes: only what the member allowed, labelled, through the server’s
   });
 
   it('nothing any tool returns contains the member’s sync code', async () => {
-    const c = await ctxFor([...ALL_SEE, 'log_workouts']);
-    for (const name of READS) expect(JSON.stringify(await c.run(name))).not.toContain(CODE);
+    const c = await ctxFor([...ALL_SEE, 'log_workouts', 'plan_week']);
+    for (const name of [...READS, ...PLANS]) expect(JSON.stringify(await c.run(name))).not.toContain(CODE);
   });
 });

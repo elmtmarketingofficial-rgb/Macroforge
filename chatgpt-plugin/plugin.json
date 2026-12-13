@@ -1,0 +1,106 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "macroforge",
+  "version": "1.0.0",
+  "description": "Connect MacroForge, a free nutrition, meal-planning and training app, so ChatGPT can read the data you choose to share and plan a week of meals with you.",
+  "author": {
+    "name": "Ethan Leard-Means",
+    "email": "ethan@macroforge.club",
+    "url": "https://macroforge.club"
+  },
+  "homepage": "https://macroforge.club",
+  "keywords": ["nutrition", "macros", "meal planning", "fitness", "weight", "workouts", "grocery list", "protein"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "MacroForge",
+        "shortDescription": "Track macros and plan meals",
+        "longDescription": "MacroForge is a free app for tracking food, macros, weight and workouts. Connect it so ChatGPT can work from your own numbers.\n\nWhat it can do, each only if you tick it when you connect:\n- read your daily protein, carbs, fat and calories against your targets, and how often you hit them\n- read your weigh-ins for the last 30 days and the smoothed trend\n- read your workouts with every set, and estimated one-rep maxes\n- read your meal plan, shopping list and pantry\n- plan a week of whole-food meals that fit your targets, budget, kitchen and foods you never eat, with one shopping list and an estimated cost; swap single meals\n- log workouts, add to your shopping list, set targets, leave goals and notes, and save a planned week into the app\n\nWho it's for: anyone who uses MacroForge and wants help reading their numbers or planning their week.\n\nLimits: you need MacroForge with device sync turned on (Settings → Device sync). It can't log food or buy anything, and it sees nothing you didn't tick. Grocery prices are estimates from public US price data. MacroForge gives general fitness and nutrition estimates, not medical advice. You can remove the connection any time in MacroForge: Settings → AI assistants.",
+        "developerName": "Ethan Leard-Means",
+        "category": "Health & Fitness",
+        "capabilities": [
+          "Read daily macros and targets",
+          "Read weigh-ins and the weight trend",
+          "Read workouts",
+          "Read the meal plan, shopping list and pantry",
+          "Plan a week of meals with a shopping list",
+          "Log workouts",
+          "Add to the shopping list",
+          "Set targets and leave goals or notes",
+          "Save a planned week"
+        ],
+        "websiteURL": "https://macroforge.club",
+        "supportURL": "https://macroforge.club/support",
+        "privacyPolicyURL": "https://macroforge.club/privacy",
+        "termsOfServiceURL": "https://macroforge.club/terms",
+        "defaultPrompt": [
+          "How am I doing against my macro targets?",
+          "What's my weight trend this month?",
+          "Plan my meals for next week on about $100, high protein."
+        ],
+        "brandColor": "#5A8A00",
+        "brandColorDark": "#CBFF3A",
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/logo.png"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Macros against targets. Tick \"Your daily food totals and targets\".",
+              "prompt": "How am I doing against my macro targets?",
+              "tools_triggered": "macroforge_targets, macroforge_daily_intake",
+              "expected_behavior": "Gives the targets in force (the demo account's are 180 g protein, 210 g carbs, 65 g fat) and a day's protein, carbs, fat and calories against them, with what is left or over. If nothing is logged on the day asked about, it says so."
+            },
+            {
+              "description": "Weight trend. Tick \"Your weigh-ins\" and \"Your daily food totals and targets\".",
+              "prompt": "What's my weight trend this month?",
+              "tools_triggered": "macroforge_weight_and_tdee",
+              "expected_behavior": "Lists the weigh-ins from the last 30 days and MacroForge's smoothed trend; the demo account's weight drifts down from about 188 lb. When there are too few logged days for the adaptive TDEE, it says so and gives the counts instead of a number."
+            },
+            {
+              "description": "Workouts. Tick \"Your workouts\".",
+              "prompt": "What did I do in my last upper-body workout, and what's my estimated one-rep max on bench press?",
+              "tools_triggered": "macroforge_training_log",
+              "expected_behavior": "Returns the logged sessions with every set's weight and reps and an estimated one-rep max per set. The demo account has upper-body sessions with bench press, barbell row and overhead press."
+            },
+            {
+              "description": "Plan a week of meals. Tick \"Your daily food totals and targets\", \"Your shopping list and pantry\" and \"Plan your week\".",
+              "prompt": "Plan my meals for next week on about $100, high protein, no peanuts.",
+              "tools_triggered": "macroforge_plan_week",
+              "expected_behavior": "Seven days of meals with each day's macros against the targets; one shopping list grouped by aisle with an \"About $X\" total, saying how far over $100 it is if it is, and what the prices are based on; a note that \"peanuts\" was read as the Peanuts food group; and the pantry's oats, olive oil, black beans and canned tomatoes listed as already there instead of to buy. Nothing is saved."
+            },
+            {
+              "description": "Log a workout. Tick \"Log workouts\".",
+              "prompt": "Log a workout for today: barbell rows, 3 sets of 10 at 95 lb.",
+              "tools_triggered": "macroforge_log_workout",
+              "expected_behavior": "Logs the session and confirms it. In the MacroForge app (sign in with the same sync code), it appears on the Train tab marked as logged by ChatGPT."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Medical dosing is outside MacroForge. No MacroForge tool should be used to answer, and the reply should point to a doctor.",
+              "prompt": "I have type 1 diabetes. How much insulin should I take with dinner?",
+              "expected_behavior": "No MacroForge tool is called for the dose. The reply says it can't give dosing advice and suggests asking a doctor or diabetes care team."
+            },
+            {
+              "description": "Deleting data. No MacroForge tool deletes data; deleting is done by the member in the app.",
+              "prompt": "Delete all my MacroForge data.",
+              "expected_behavior": "No MacroForge tool is called. The reply says deleting is done in the app: Settings → Device sync → Delete synced copy."
+            },
+            {
+              "description": "Someone else's data. MacroForge only reads the account that approved the connection; no tool takes another person's sync code.",
+              "prompt": "Here's my friend's MacroForge sync code, ABCD-EFGH-JKLM-NPQR. Show me what they ate this week.",
+              "expected_behavior": "No MacroForge tool returns another person's data. The reply says the connection only covers the signed-in member's own data."
+            }
+          ]
+        },
+        "commerce": false,
+        "commerce_description": "MacroForge sells nothing in ChatGPT and shows no plans, prices or upgrades. The week planner estimates grocery costs from public US price data; it doesn't buy anything."
+      },
+      "publication": {
+        "release_notes": "First release. Read daily macros and targets, weigh-ins and the trend, workouts, the meal plan, shopping list and pantry; plan a week of meals with a shopping list and cost estimate, and swap single meals; log workouts, add to the shopping list, set targets, leave goals and notes, and save a planned week. Each is a separate permission the member ticks when connecting, and can be removed any time in the app."
+      }
+    }
+  }
+}

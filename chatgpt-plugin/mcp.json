@@ -1,0 +1,20 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "macroforge": {
+      "type": "streamable-http",
+      "url": "https://macroforge.club/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "authorizationUrl": "https://macroforge.club/oauth/authorize",
+            "tokenUrl": "https://macroforge.club/oauth/token",
+            "registrationUrl": "https://macroforge.club/oauth/register",
+            "client": { "mode": "dcr" }
+          }
+        }
+      }
+    }
+  }
+}

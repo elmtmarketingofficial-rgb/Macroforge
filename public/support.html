@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="theme-color" content="#0c0c0e" />
+<meta name="description" content="Get help with MacroForge: contact, connecting Claude or ChatGPT, removing an assistant, your sync code, and deleting your data." />
+<title>Help and support · MacroForge</title>
+<style>
+  :root {
+    --bg: #0c0c0e; --panel: #141418; --panel2: #1b1b21;
+    --border: #27272f; --text: #f3f3f1; --body: #c9c9cf; --muted: #8c8c96; --faint: #5b5b65;
+    --lime: #cbff3a; --lime-dim: rgba(203,255,58,0.10); --check: #ffc24b;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    background: radial-gradient(130% 40% at 50% -5%, var(--lime-dim), transparent 60%), var(--bg);
+    color: var(--body);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 16px; line-height: 1.65;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 0 20px 64px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 24px 0 8px; }
+  .brand { display: flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; }
+  .mark { width: 34px; height: 34px; border-radius: 10px; background: var(--lime); display: flex; align-items: center; justify-content: center; }
+  .brand b { font-size: 18px; font-weight: 800; letter-spacing: 1.5px; }
+  .back { color: var(--lime); font-weight: 700; font-size: 14px; text-decoration: none; white-space: nowrap; }
+  h1 { color: var(--text); font-size: 34px; line-height: 1.1; font-weight: 800; letter-spacing: -0.5px; margin: 28px 0 8px; }
+  .date { color: var(--muted); font-size: 14px; margin-bottom: 20px; }
+  h2 { color: var(--text); font-size: 21px; line-height: 1.25; font-weight: 800; margin: 40px 0 12px; padding-top: 14px; border-top: 1px solid var(--border); }
+  h2 .n { color: var(--lime); margin-right: 6px; }
+  h3 { color: var(--text); font-size: 17px; font-weight: 700; margin: 26px 0 8px; }
+  p { margin: 0 0 12px; }
+  ul { margin: 0 0 14px 20px; }
+  li { margin: 0 0 6px; }
+  strong { color: var(--text); }
+  a { color: var(--lime); }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; color: var(--text); background: var(--panel2); padding: 1px 5px; border-radius: 5px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; margin: 0 0 14px; }
+  .card.lime { border-color: rgba(203,255,58,0.35); background: linear-gradient(135deg, var(--lime-dim), var(--panel)); }
+  .card ul { margin-bottom: 0; }
+  .facts { display: grid; grid-template-columns: 1fr; gap: 0; margin: 4px 0 14px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .facts div { padding: 10px 14px; background: var(--panel); border-top: 1px solid var(--border); }
+  .facts div:first-child { border-top: 0; }
+  .facts dt { color: var(--muted); font-size: 12px; letter-spacing: 1px; text-transform: uppercase; font-weight: 700; }
+  .facts dd { margin: 2px 0 0; }
+  .toc { columns: 2; column-gap: 24px; margin: 0; padding: 0; list-style: none; font-size: 15px; }
+  .toc li { break-inside: avoid; margin-bottom: 4px; }
+  .toc a { color: var(--body); text-decoration: none; }
+  .toc a:hover { color: var(--lime); }
+  .tablewrap { overflow-x: auto; margin: 0 0 14px; border: 1px solid var(--border); border-radius: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14.5px; min-width: 520px; }
+  th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-top: 1px solid var(--border); }
+  thead th { border-top: 0; background: var(--panel2); color: var(--text); font-size: 12.5px; letter-spacing: 0.6px; text-transform: uppercase; }
+  tbody tr { background: var(--panel); }
+  td:first-child { color: var(--text); font-weight: 600; }
+  .check { color: var(--check); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.86em; background: rgba(255,194,75,0.10); border: 1px dashed rgba(255,194,75,0.5); border-radius: 6px; padding: 1px 6px; }
+  footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--border); color: var(--faint); font-size: 13px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+  @media (max-width: 560px) {
+    h1 { font-size: 28px; }
+    .toc { columns: 1; }
+    body { font-size: 15.5px; }
+    /* tables stack into cards on a phone: no sideways scrolling */
+    .tablewrap { overflow: visible; }
+    table { min-width: 0; }
+    table, tbody, tr, td { display: block; width: 100%; }
+    thead { display: none; }
+    tbody tr { border-top: 1px solid var(--border); padding: 10px 14px; }
+    tbody tr:first-child { border-top: 0; }
+    td { border-top: 0; padding: 2px 0; }
+    td:first-child { padding-bottom: 4px; }
+    .recip td:nth-child(3) { color: var(--muted); font-size: 14px; }
+    .recip td:nth-child(3)::before { content: "When: "; font-weight: 700; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <a class="brand" href="https://macroforge.club">
+    <span class="mark"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0c0c0e" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg></span>
+    <b>MACROFORGE</b>
+  </a>
+  <a class="back" href="https://macroforge.club">Open MacroForge &rarr;</a>
+</header>
+
+<h1>Help and support</h1>
+<div class="date">Updated 13 December 2026</div>
+
+<div class="card lime">
+  <strong>Contact</strong>
+  <p style="margin:6px 0 0">Email <a href="mailto:ethan@macroforge.club">ethan@macroforge.club</a>. Say what you were doing and what you saw. Never send your sync code or a key: we will never ask for them.</p>
+</div>
+
+<h2 id="assistant">Connect Claude or ChatGPT</h2>
+<p>First turn on device sync in MacroForge: <strong>Settings → Device sync → Create my sync code</strong>. An assistant reads your synced copy, so it needs one.</p>
+<p>Then add this link to your assistant: <code>https://macroforge.club/mcp</code></p>
+<h3>Claude</h3>
+<ul>
+  <li>In Claude, open Customize → Connectors and choose Add custom connector.</li>
+  <li>Paste the link and choose Connect.</li>
+  <li>A MacroForge page opens. Tick what Claude may see and do, then Approve.</li>
+</ul>
+<h3>ChatGPT</h3>
+<ul>
+  <li>On chatgpt.com, open Plugins, choose +, and add a custom server. ChatGPT lets Business, Enterprise and Edu workspaces do this, on the web.</li>
+  <li>Name it MacroForge, paste the link as its address, and create it.</li>
+  <li>A MacroForge page opens. Tick what ChatGPT may see and do, then Approve.</li>
+</ul>
+<p>On the MacroForge page you can sign in with your sync code, or choose <strong>Approve on my phone</strong> and approve in the app instead (<strong>Settings → AI assistants → Approve a connection</strong>).</p>
+
+<h2 id="remove">Remove an assistant</h2>
+<p><strong>Settings → AI assistants → Remove.</strong> Its access stops at once. What it added stays in your data, labelled with its name.</p>
+
+<h2 id="can">What an assistant can and can’t do</h2>
+<ul>
+  <li>It sees and changes only what you ticked. Nothing is ticked to start.</li>
+  <li>It can read your daily totals and targets, weigh-ins, workouts, meal plan and shopping list; plan a week of meals with a shopping list; log workouts; add to your shopping list; set targets and leave notes. Each is a separate tick.</li>
+  <li>It can’t log food, buy anything, or see another person’s data.</li>
+  <li>MacroForge gives estimates for general fitness and nutrition. It isn’t medical advice.</li>
+</ul>
+
+<h2 id="code">Your sync code</h2>
+<ul>
+  <li>Any linked device shows it again: <strong>Settings → Device sync</strong>.</li>
+  <li>We store only a one-way hash of it, so we can’t look it up or send it to you.</li>
+  <li>Anyone with the code can see and change your synced data. Keep it private.</li>
+</ul>
+
+<h2 id="delete">Delete your data</h2>
+<ul>
+  <li><strong>Settings → Device sync → Delete synced copy</strong> deletes the copy on our server. It also removes every trainer and assistant link.</li>
+  <li><strong>Settings → Clear this device</strong> clears this device.</li>
+  <li>The <a href="https://macroforge.club/privacy">privacy policy</a> says what we keep and for how long.</li>
+</ul>
+
+<footer>
+  <div>© 2026 MacroForge · <a href="https://macroforge.club/privacy">Privacy</a> · <a href="https://macroforge.club/terms">Terms</a></div>
+  <div><a href="https://macroforge.club">Back to MacroForge</a></div>
+</footer>
+
+</div>
+</body>
+</html>

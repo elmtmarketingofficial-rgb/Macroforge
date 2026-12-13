@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="theme-color" content="#0c0c0e" />
+<meta name="description" content="The terms for using MacroForge: what it is, what it isn’t, and what you agree to." />
+<title>Terms of Use · MacroForge</title>
+<style>
+  :root {
+    --bg: #0c0c0e; --panel: #141418; --panel2: #1b1b21;
+    --border: #27272f; --text: #f3f3f1; --body: #c9c9cf; --muted: #8c8c96; --faint: #5b5b65;
+    --lime: #cbff3a; --lime-dim: rgba(203,255,58,0.10); --check: #ffc24b;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    background: radial-gradient(130% 40% at 50% -5%, var(--lime-dim), transparent 60%), var(--bg);
+    color: var(--body);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 16px; line-height: 1.65;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 0 20px 64px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 24px 0 8px; }
+  .brand { display: flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; }
+  .mark { width: 34px; height: 34px; border-radius: 10px; background: var(--lime); display: flex; align-items: center; justify-content: center; }
+  .brand b { font-size: 18px; font-weight: 800; letter-spacing: 1.5px; }
+  .back { color: var(--lime); font-weight: 700; font-size: 14px; text-decoration: none; white-space: nowrap; }
+  h1 { color: var(--text); font-size: 34px; line-height: 1.1; font-weight: 800; letter-spacing: -0.5px; margin: 28px 0 8px; }
+  .date { color: var(--muted); font-size: 14px; margin-bottom: 20px; }
+  h2 { color: var(--text); font-size: 21px; line-height: 1.25; font-weight: 800; margin: 40px 0 12px; padding-top: 14px; border-top: 1px solid var(--border); }
+  h2 .n { color: var(--lime); margin-right: 6px; }
+  h3 { color: var(--text); font-size: 17px; font-weight: 700; margin: 26px 0 8px; }
+  p { margin: 0 0 12px; }
+  ul { margin: 0 0 14px 20px; }
+  li { margin: 0 0 6px; }
+  strong { color: var(--text); }
+  a { color: var(--lime); }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; color: var(--text); background: var(--panel2); padding: 1px 5px; border-radius: 5px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; margin: 0 0 14px; }
+  .card.lime { border-color: rgba(203,255,58,0.35); background: linear-gradient(135deg, var(--lime-dim), var(--panel)); }
+  .card ul { margin-bottom: 0; }
+  .facts { display: grid; grid-template-columns: 1fr; gap: 0; margin: 4px 0 14px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .facts div { padding: 10px 14px; background: var(--panel); border-top: 1px solid var(--border); }
+  .facts div:first-child { border-top: 0; }
+  .facts dt { color: var(--muted); font-size: 12px; letter-spacing: 1px; text-transform: uppercase; font-weight: 700; }
+  .facts dd { margin: 2px 0 0; }
+  .toc { columns: 2; column-gap: 24px; margin: 0; padding: 0; list-style: none; font-size: 15px; }
+  .toc li { break-inside: avoid; margin-bottom: 4px; }
+  .toc a { color: var(--body); text-decoration: none; }
+  .toc a:hover { color: var(--lime); }
+  .tablewrap { overflow-x: auto; margin: 0 0 14px; border: 1px solid var(--border); border-radius: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14.5px; min-width: 520px; }
+  th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-top: 1px solid var(--border); }
+  thead th { border-top: 0; background: var(--panel2); color: var(--text); font-size: 12.5px; letter-spacing: 0.6px; text-transform: uppercase; }
+  tbody tr { background: var(--panel); }
+  td:first-child { color: var(--text); font-weight: 600; }
+  .check { color: var(--check); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.86em; background: rgba(255,194,75,0.10); border: 1px dashed rgba(255,194,75,0.5); border-radius: 6px; padding: 1px 6px; }
+  footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--border); color: var(--faint); font-size: 13px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+  @media (max-width: 560px) {
+    h1 { font-size: 28px; }
+    .toc { columns: 1; }
+    body { font-size: 15.5px; }
+    /* tables stack into cards on a phone: no sideways scrolling */
+    .tablewrap { overflow: visible; }
+    table { min-width: 0; }
+    table, tbody, tr, td { display: block; width: 100%; }
+    thead { display: none; }
+    tbody tr { border-top: 1px solid var(--border); padding: 10px 14px; }
+    tbody tr:first-child { border-top: 0; }
+    td { border-top: 0; padding: 2px 0; }
+    td:first-child { padding-bottom: 4px; }
+    .recip td:nth-child(3) { color: var(--muted); font-size: 14px; }
+    .recip td:nth-child(3)::before { content: "When: "; font-weight: 700; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <a class="brand" href="https://macroforge.club">
+    <span class="mark"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0c0c0e" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg></span>
+    <b>MACROFORGE</b>
+  </a>
+  <a class="back" href="https://macroforge.club">Open MacroForge &rarr;</a>
+</header>
+
+<h1>Terms of Use</h1>
+<div class="date">Effective 13 December 2026</div>
+
+<p>MacroForge (<a href="https://macroforge.club">macroforge.club</a>) is run by Ethan Leard-Means, an individual. “We” and “us” mean him. By using MacroForge you agree to these terms. Questions go to <a href="mailto:ethan@macroforge.club">ethan@macroforge.club</a>.</p>
+
+<h2 id="use"><span class="n">1.</span>Using MacroForge</h2>
+<ul>
+  <li>MacroForge is free. There is no account and no password.</li>
+  <li>You must be 13 or older. If you’re under 18, a parent or guardian must agree to these terms for you.</li>
+</ul>
+
+<h2 id="health"><span class="n">2.</span>Not medical advice</h2>
+<ul>
+  <li>MacroForge gives estimates for general fitness and nutrition: targets, food values, weight trends and grocery prices. It isn’t medical advice, diagnosis or treatment.</li>
+  <li>Talk to a doctor or dietitian before big changes to how you eat or train, especially if you’re pregnant, have a medical condition, or have had an eating disorder.</li>
+  <li>Food values come from public databases and can be wrong. Check labels when it matters.</li>
+</ul>
+
+<h2 id="code"><span class="n">3.</span>Your data and your sync code</h2>
+<ul>
+  <li>Your data stays on your device unless you use a feature that sends it, such as device sync. The <a href="https://macroforge.club/privacy">privacy policy</a> says what we keep and why.</li>
+  <li>Your sync code is the only key to your synced data. Anyone who has it can see and change that data, so keep it private. We can’t recover it for you.</li>
+</ul>
+
+<h2 id="connections"><span class="n">4.</span>AI assistants and trainers</h2>
+<ul>
+  <li>You choose what each assistant or trainer may see and do, and you can remove it any time in the app.</li>
+  <li>What you share with an assistant also goes to the company that runs it, and its own terms and privacy policy apply there.</li>
+  <li>An assistant’s answers come from that assistant, not from us. Check them before you act on them.</li>
+</ul>
+
+<h2 id="fair"><span class="n">5.</span>Fair use</h2>
+<p>Don’t use MacroForge to break the law, use someone else’s sync code without their permission, try to get into data that isn’t yours, overload or attack the service, or get around its limits.</p>
+
+<h2 id="elite"><span class="n">6.</span>Elite</h2>
+<p>Elite is switched on with a one-time code. Nothing is for sale in MacroForge today. If we ever charge for something, we’ll show the price and its terms before you pay.</p>
+
+<h2 id="service"><span class="n">7.</span>The service</h2>
+<ul>
+  <li>MacroForge is provided as it is, without warranties, to the extent the law allows. We may change or stop features.</li>
+  <li>To the extent the law allows, we aren’t liable for indirect or consequential losses, and our total liability to you is limited to US$50.</li>
+  <li>We may stop access for anyone who breaks these terms. You can stop using MacroForge and delete your data any time.</li>
+</ul>
+
+<h2 id="law"><span class="n">8.</span>Law</h2>
+<p>These terms are governed by the laws of the State of Texas, USA. Your rights under the consumer laws of where you live still apply.</p>
+
+<h2 id="changes"><span class="n">9.</span>Changes and contact</h2>
+<p>If we change these terms, we’ll update the date at the top. For a material change, we’ll also tell you in the app before it takes effect.</p>
+<div class="facts">
+  <div><dt>Responsible for MacroForge</dt><dd>Ethan Leard-Means</dd></div>
+  <div><dt>Email</dt><dd><a href="mailto:ethan@macroforge.club">ethan@macroforge.club</a></dd></div>
+  <div><dt>Help</dt><dd><a href="https://macroforge.club/support">macroforge.club/support</a></dd></div>
+</div>
+
+<footer>
+  <div>© 2026 MacroForge · <a href="https://macroforge.club/privacy">Privacy</a> · <a href="https://macroforge.club/support">Help</a></div>
+  <div><a href="https://macroforge.club">Back to MacroForge</a></div>
+</footer>
+
+</div>
+</body>
+</html>

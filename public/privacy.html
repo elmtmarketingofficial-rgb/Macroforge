@@ -191,7 +191,7 @@
 <p>Our server sends that to <strong>Anthropic</strong> to write the reply. We don’t store the conversation; it stays on your device. We keep a count of messages for 2 days to enforce the daily limit. Anthropic deletes API messages within 30 days, with the same exceptions as for photos.</p>
 
 <h3>Elite status</h3>
-<p>Elite is switched on with a one-time code. We store your Elite status (start date, end date, whether it’s paused) under the hash of your sync code, plus a record that the code was used. Deleting your synced copy deletes your Elite status. The record that a code was used stays, but it then points to nothing.</p>
+<p>Elite is switched on with a one-time code. We store your Elite status (start date, end date, whether it’s paused) under the hash of your sync code, plus a record that the code was used. Deleting your synced copy deletes your Elite status. The record that a code was used stays, but only with its dates: when the code was used, how long it was for, and when your synced copy was deleted. It no longer says who used it.</p>
 
 <h3>Usage measurement</h3>
 <ul>
@@ -203,7 +203,7 @@
 <ul>
   <li>MacroForge runs on <strong>Vercel</strong>. Like any web host, Vercel handles your IP address and request details to deliver the app, and it keeps request logs that we can see for one hour on our plan. Vercel’s own handling is covered by its privacy policy.</li>
   <li>Data on our server is stored with <strong>Upstash</strong> (a Redis database).</li>
-  <li>To stop abuse, we keep short-lived counters: a hashed form of your network address when a trainer account is made, when an assistant connects, and for photo scans made without an invite key. We don’t store the address itself. These counters expire after 2 days.</li>
+  <li>To stop abuse, we keep short-lived counters under a hashed form of your network address that changes every day. They count when a trainer account is made, when an assistant’s app registers or signs in, when a connect page is opened or shows a pairing code, and photo scans made without an invite key. We don’t store the address itself. These counters expire after 2 days.</li>
 </ul>
 
 <h3>Our own access</h3>
@@ -226,7 +226,7 @@
     <tr><td>Log workouts</td><td>Adds sessions to your Train tab.</td></tr>
     <tr><td>Add to your shopping list</td><td>Adds items to your list.</td></tr>
     <tr><td>Set targets and goals, and leave notes</td><td>Shown on your Coach tab. You can always change your own targets back.</td></tr>
-    <tr><td>Plan your week</td><td>Saves a week the assistant planned with you: it replaces the meals planned for those days and adds that week’s shopping list.</td></tr>
+    <tr><td>Plan your week</td><td>Uses your planner answers (foods you never eat, budget, priorities, kitchen) and your meals a day to plan with you. Sees how many meals are already planned on those days, can replace them, and adds that week’s shopping list.</td></tr>
   </tbody>
 </table></div>
 <p>Anything an assistant adds is labelled “&lt;its name&gt; (AI assistant)”. It can only edit or remove things it added itself. It never gets your sync code.</p>
@@ -239,6 +239,7 @@
   <li>The name you give the assistant, what you allowed, when you connected it, and your time zone (so “today” means your day).</li>
   <li>If you connected from inside the assistant: the name and return address the assistant’s app registered with us, and its sign-in tokens, stored only as one-way hashes. Access tokens last 1 hour. Refresh tokens last 60 days and are replaced each time they’re used.</li>
   <li>If you made a key in the app instead: only a one-way hash of the key.</li>
+  <li>If you use “Approve on my phone”: when the connect page shows its pairing code, we note roughly where that page was opened (city and country, which Vercel works out from its network address), only so your phone can show it to you. It’s deleted as soon as you approve or turn the request down. After you approve, your choices, your time zone and the hash of your sync code stay with the request until the six-digit number is typed. All of it is gone within 15 minutes, and none of it is logged.</li>
 </ul>
 
 <h3>Removing an assistant</h3>
@@ -304,12 +305,14 @@
     <tr><td>Synced copy</td><td>Until you delete it</td></tr>
     <tr><td>Elite status, trainer and assistant links</td><td>Until removed, or until you delete your synced copy</td></tr>
     <tr><td>Assistant sign-in tokens</td><td>Access 1 hour; refresh 60 days (replaced on use); deleted when the assistant is removed</td></tr>
+    <tr><td>Assistant app registrations (its name and return address)</td><td>1 day if never used; 400 days after it was last used</td></tr>
+    <tr><td>Connect requests (including the place your phone shows)</td><td>15 minutes at most</td></tr>
     <tr><td>Reminder subscription and meal times</td><td>Until you turn reminders off or your browser cancels it</td></tr>
     <tr><td>Email signup, invite key, Afterload choice</td><td>Until you ask us to delete it</td></tr>
     <tr><td>Feedback</td><td>Newest 500 messages; no time limit</td></tr>
     <tr><td>Unknown-barcode reports</td><td>Indefinitely (not linked to you)</td></tr>
     <tr><td>Our usage counts</td><td>90 days</td></tr>
-    <tr><td>Abuse and allowance counters (hashed network addresses)</td><td>2 days</td></tr>
+    <tr><td>Abuse and allowance counters (under a hashed network address, or the hash of your sync code)</td><td>2 days, including after you delete your synced copy</td></tr>
     <tr><td>Photos and coach-chat messages</td><td>Not stored by us; Anthropic deletes them within 30 days (its exceptions apply)</td></tr>
     <tr><td>Vercel logs and Web Analytics</td><td>Request logs: 1 hour. Web Analytics: 1 month.</td></tr>
     <tr><td>Trainer account</td><td>Until the trainer deletes it</td></tr>

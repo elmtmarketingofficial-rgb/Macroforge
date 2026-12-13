@@ -28,6 +28,7 @@ import { makeSyncCode, normSyncCode, threeWayMerge, joinMerge, payloadsEqual, pl
 import { resolveTargets, describeAccess, memberStamp, newFromTrainers, newsLine } from '../lib/elite.js';
 import { makeStarterLibrary, upgradeStarterLibrary, mergeStarterLibrary, STARTER_FOODS, STARTER_RECIPES } from '../lib/starter';
 import { trackOnce, trackDaily, hasFired } from '../lib/track';
+import { groupByAisle, aisleForCategory } from '../lib/aisles';
 import { storage } from '../storage';
 
 /* Barcode scanner loads lazily — camera + decoder stay out of the main bundle */
@@ -40,6 +41,10 @@ const TrainerModal = lazyElite('TrainerModal');
 const TrainerCoachCard = lazyElite('TrainerCoachCard');
 const CoachChat = lazyElite('CoachChat');
 const EliteAdminModal = lazyElite('EliteAdminModal');
+/* "Plan my week for me" loads on demand too: the recipe library stays out of the main bundle */
+const lazyWeek = (name) => React.lazy(() => import('./WeekPlanner.jsx').then((m) => ({ default: m[name] })));
+const WeekPlanner = lazyWeek('WeekPlanner');
+const LibRecipeModal = lazyWeek('LibRecipeModal');
 import { T, MACROS, MK, display, mono } from './tokens';
 
 /* "New from <trainer>": what a trainer or assistant added since this device
@@ -879,10 +884,13 @@ function AddGrocery({ onAdd, foods, ensureFood }) {
     </Card>
   );
 }
-function PlanView({ settings, setSettings, plan, setPlan, groceries, setGroceries, pantry, setPantry, foods, recipes, ensureFood, log, meals, onUnknownScan }) {
+function PlanView({ settings, setSettings, plan, setPlan, groceries, setGroceries, pantry, setPantry, foods, recipes, ensureFood, log, meals, onUnknownScan, onPlanWeek, focus, onFocusUsed }) {
   const goals = settings.goals;
-  const [anchor, setAnchor] = useState(todayISO());
-  const [selDate, setSelDate] = useState(todayISO());
+  const [anchor, setAnchor] = useState(focus?.date || todayISO());
+  const [selDate, setSelDate] = useState(focus?.date || todayISO());
+  /* a week just saved by "Plan my week for me" opens on its first day */
+  useEffect(() => { if (focus?.date) { setAnchor(focus.date); setSelDate(focus.date); if (onFocusUsed) onFocusUsed(); } }, [focus?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [cardFor, setCardFor] = useState(null); // { lib, scale } — recipe card for a planned meal
   const [pickerFor, setPickerFor] = useState(null); // meal id
   const [expanded, setExpanded] = useState(null);
   const [genOpen, setGenOpen] = useState(false);
@@ -970,7 +978,14 @@ function PlanView({ settings, setSettings, plan, setPlan, groceries, setGrocerie
   const daysOfFood = goalCals > 0 ? Math.floor(onHandCals / goalCals) : 0;
   const update = (id, patch) => setGroceries((gs) => gs.map((g) => (g.id === id ? { ...g, ...patch } : g)));
   const remove = (id) => setGroceries((gs) => gs.filter((g) => g.id !== id));
-  const grouped = useMemo(() => { const map = {}; [...groceries].sort((a, b) => (a.checked === b.checked ? 0 : a.checked ? 1 : -1)).forEach((it) => { (map[it.category] = map[it.category] || []).push(it); }); return CATEGORIES.filter((c) => map[c]).map((c) => [c, map[c]]); }, [groceries]);
+  /* walk the store in aisle order; rows keep their category (trainers and assistants read it) */
+  const grouped = useMemo(() => groupByAisle(groceries), [groceries]);
+  /* rows from "Plan my week for me" carry a price: one honest "about" total for them */
+  const priced = useMemo(() => {
+    const rows = groceries.filter((g) => num(g.price) > 0 && !g.checked);
+    return { n: rows.length, total: rows.reduce((a, g) => a + num(g.price), 0), est: rows.filter((g) => g.priceBasis === 'estimate').length };
+  }, [groceries]);
+  const libOf = (e) => e.lib || (e.refType === 'recipe' ? (recipes.find((r) => r.id === e.refId) || {}).lib : null);
   const boughtCount = groceries.filter((g) => g.checked).length;
   return (
     <div className="flex flex-col gap-3 fadein">
@@ -1002,6 +1017,11 @@ function PlanView({ settings, setSettings, plan, setPlan, groceries, setGrocerie
         </div>
         <GhostBtn onClick={() => setAnchor((a) => addDays(a, 7))}><ChevronRight size={16} /></GhostBtn>
       </div>
+      {/* the two ways to plan: a whole week chosen for you, or from the food you already have */}
+      <div className="flex flex-col gap-2">
+        <PrimaryBtn onClick={onPlanWeek} full><CalendarRange size={15} /> Plan my week for me</PrimaryBtn>
+        <button onClick={() => setGenOpen(true)} className="w-full flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-sm transition" style={{ background: T.panel2, border: `1px solid ${T.border}`, color: T.muted, fontWeight: 700 }}><Sparkles size={14} /> Plan from what I have</button>
+      </div>
       {/* selected day */}
       <Card>
         <div className="flex items-center justify-between mb-2">
@@ -1024,7 +1044,11 @@ function PlanView({ settings, setSettings, plan, setPlan, groceries, setGrocerie
                 </div>
                 {es.map((e) => (
                   <div key={e.id} className="flex items-center gap-2 mt-1.5">
-                    <div className="flex-1 min-w-0 text-sm truncate" style={{ fontWeight: 600 }}>{e.refType === 'recipe' ? '🍳 ' : ''}{e.name}</div>
+                    {libOf(e) ? (
+                      <button onClick={() => setCardFor({ lib: libOf(e), scale: num(e.servings) || 1 })} className="flex-1 min-w-0 text-sm truncate text-left" style={{ fontWeight: 600, color: T.text }} title="Open the recipe">🍳 {e.name} <span style={{ color: T.lime, fontSize: 11 }}>recipe</span></button>
+                    ) : (
+                      <div className="flex-1 min-w-0 text-sm truncate" style={{ fontWeight: 600 }}>{e.refType === 'recipe' ? '🍳 ' : ''}{e.name}</div>
+                    )}
                     <QtyStepper entry={e} onChange={(v) => updPlan(e.id, { servings: v })} servingStep={0.5} />
                     <span style={{ ...mono, fontSize: 11, color: T.faint, width: 52, textAlign: 'right' }}>{Math.round(calsFrom(e.protein, e.carbs, e.fat) * (num(e.servings) || 0))}</span>
                     <button onClick={() => delPlan(e.id)} style={{ color: T.faint }}><X size={14} /></button>
@@ -1041,7 +1065,6 @@ function PlanView({ settings, setSettings, plan, setPlan, groceries, setGrocerie
           </div>
         )}
       </Card>
-      <PrimaryBtn onClick={() => setGenOpen(true)} full><Sparkles size={15} /> Generate plan from groceries</PrimaryBtn>
       {/* food on hand — one honest number, list + pantry together */}
       {onHandCals > 0 && (
         <Card style={{ background: `linear-gradient(160deg, ${T.panel}, #101013)` }}>
@@ -1072,10 +1095,15 @@ function PlanView({ settings, setSettings, plan, setPlan, groceries, setGrocerie
           </div>
           {boughtCount > 0 && <button onClick={moveBoughtToPantry} className="flex items-center gap-1 text-xs transition" style={{ color: T.faint }}><Package size={12} /> move {boughtCount} bought to pantry</button>}
         </div>
+        {priced.n > 0 && (
+          <div className="px-1 text-xs" style={{ color: T.faint, lineHeight: 1.5 }} data-testid="list-priced-total">
+            About <span style={{ ...mono, color: T.text, fontWeight: 700 }}>${Math.round(priced.total)}</span> for the {priced.n} priced item{priced.n === 1 ? '' : 's'} still to buy · US average prices{priced.est ? `, ${priced.est} estimated` : ''}
+          </div>
+        )}
         {groceries.length === 0 && <EmptyCard Icon={ShoppingCart} text="List is empty. Add items above, or scan barcodes at the store." />}
-        {grouped.map(([cat, items]) => (
-          <div key={cat}>
-            <div className="px-1 mb-1.5"><Label>{cat}</Label></div>
+        {grouped.map(([aisle, label, items]) => (
+          <div key={aisle} data-aisle={aisle}>
+            <div className="px-1 mb-1.5"><Label>{label}</Label></div>
             <div className="flex flex-col gap-1.5">
               {items.map((it) => {
                 const q = num(it.qty) || 0; const isOpen = expanded === it.id;
@@ -1085,8 +1113,10 @@ function PlanView({ settings, setSettings, plan, setPlan, groceries, setGrocerie
                       <button onClick={() => update(it.id, { checked: !it.checked })} className="flex items-center justify-center rounded-md shrink-0 transition" style={{ width: 22, height: 22, border: `1.5px solid ${it.checked ? T.lime : T.borderHi}`, background: it.checked ? T.lime : 'transparent' }}>{it.checked && <Check size={14} style={{ color: '#0c0c0e' }} strokeWidth={3} />}</button>
                       <div className="flex-1 min-w-0 cursor-pointer" onClick={() => setExpanded(isOpen ? null : it.id)}>
                         <div className="text-sm truncate" style={{ color: T.text, fontWeight: 600, textDecoration: it.checked ? 'line-through' : 'none' }}>
-                          {it.name} {it.unitLabel === 'g' ? <span style={{ color: T.faint, fontWeight: 500 }}>{round(q)} g</span> : q !== 1 && <span style={{ color: T.faint, fontWeight: 500 }}>×{round(q)}</span>}
+                          {it.buy ? <>{String(it.name).replace(/ \(cooked\)$/i, '')} <span style={{ color: T.faint, fontWeight: 500 }}>{it.buy}</span></> : <>{it.name} {it.unitLabel === 'g' ? <span style={{ color: T.faint, fontWeight: 500 }}>{round(q)} g</span> : q !== 1 && <span style={{ color: T.faint, fontWeight: 500 }}>×{round(q)}</span>}</>}
                           {it.source === 'generated' && <span style={{ fontSize: 9, color: T.lime, background: T.limeDim, borderRadius: 5, padding: '1px 5px', marginLeft: 6, fontWeight: 700 }}>PLAN</span>}
+                          {it.source === 'week' && <span style={{ fontSize: 9, color: T.lime, background: T.limeDim, borderRadius: 5, padding: '1px 5px', marginLeft: 6, fontWeight: 700 }}>WEEK</span>}
+                          {num(it.price) > 0 && <span style={{ ...mono, fontSize: 11, color: T.faint, fontWeight: 500, marginLeft: 6 }}>~${num(it.price).toFixed(2)}{it.priceBasis === 'estimate' ? ' est.' : ''}</span>}
                           {it.source === 'trainer' && <span title={it.loggedBy?.at ? `Added ${new Date(it.loggedBy.at).toLocaleDateString()}` : undefined} style={{ fontSize: 9, color: T.orange, background: 'rgba(255,122,69,0.13)', borderRadius: 5, padding: '1px 5px', marginLeft: 6, fontWeight: 700 }}>{String(it.loggedBy?.name || 'trainer').toUpperCase()}</span>}
                         </div>
                         <div className="flex items-center gap-2 mt-0.5" style={{ ...mono, fontSize: 11 }}>{MK.map((k) => <span key={k} style={{ color: MACROS[k].color }}>{round(num(it[k]) * q)}{k[0]}</span>)}<span style={{ color: T.faint }}>· {Math.round(calsFrom(it.protein, it.carbs, it.fat) * q)} kcal</span></div>
@@ -1097,11 +1127,11 @@ function PlanView({ settings, setSettings, plan, setPlan, groceries, setGrocerie
                       <div className="px-3 pb-3 pt-1" style={{ borderTop: `1px solid ${T.border}` }}>
                         <div className="mb-2 mt-2"><TextField value={it.name} onChange={(v) => update(it.id, { name: v })} placeholder="Name" /></div>
                         <div className="grid grid-cols-4 gap-2">
-                          <div><Label>{it.unitLabel === 'g' ? 'Grams' : 'Servings'}</Label><div className="mt-1"><NumField value={it.qty} onChange={(v) => update(it.id, { qty: v })} align="center" /></div></div>
+                          <div><Label>{it.unitLabel === 'g' ? 'Grams' : 'Servings'}</Label><div className="mt-1"><NumField value={it.qty} onChange={(v) => update(it.id, it.buy || it.price ? { qty: v, buy: null, price: null } : { qty: v })} align="center" /></div></div>
                           {MK.map((k) => <div key={k}><div style={{ height: 13 }}><span className="uppercase" style={{ color: T.faint, fontSize: 10, letterSpacing: '0.08em', fontWeight: 700 }}>{MACROS[k].short}</span></div><div className="mt-1"><NumField value={it[k]} onChange={(v) => update(it.id, { [k]: v })} align="center" /></div></div>)}
                         </div>
                         <div className="flex items-center justify-between mt-3">
-                          <Select value={it.category} onChange={(v) => update(it.id, { category: v })} options={CATEGORIES} />
+                          <Select value={it.category} onChange={(v) => update(it.id, it.aisle ? { category: v, aisle: aisleForCategory(v) } : { category: v })} options={CATEGORIES} />
                           <GhostBtn danger onClick={() => remove(it.id)}><Trash2 size={15} /></GhostBtn>
                         </div>
                       </div>
@@ -1140,7 +1170,12 @@ function PlanView({ settings, setSettings, plan, setPlan, groceries, setGrocerie
         )}
       </div>
       <PlanMealPicker open={!!pickerFor} onClose={() => setPickerFor(null)} foods={foods} recipes={recipes} onPick={(item) => { addToPlan(pickerFor, item); }} />
-      <Modal open={genOpen} onClose={() => setGenOpen(false)} title="Generate plan" icon={<Sparkles size={16} style={{ color: T.lime }} />}>
+      {cardFor && (
+        <Suspense fallback={null}>
+          <LibRecipeModal open={!!cardFor} onClose={() => setCardFor(null)} recipeId={cardFor.lib} scale={cardFor.scale} />
+        </Suspense>
+      )}
+      <Modal open={genOpen} onClose={() => setGenOpen(false)} title="Plan from what I have" icon={<Sparkles size={16} style={{ color: T.lime }} />}>
         {!(goalCals > 0) && (
           <div className="rounded-xl p-3.5 mb-3" style={{ background: 'linear-gradient(135deg, rgba(255,122,69,0.12), #141418)', border: '1px solid rgba(255,122,69,0.45)' }}>
             <div className="text-sm mb-1" style={{ fontWeight: 700 }}>Set your daily targets first</div>
@@ -2491,8 +2526,9 @@ function SettingsModal({ open, onClose, onManageLibrary, onManageRecipes, onMana
 }
 
 /* ---------------- FIRST RUN ---------------- */
-function OnboardingModal({ open, onDone, settings, setSettings, onAddStarterPack, onCreateSync, syncCode, accessLine }) {
+function OnboardingModal({ open, onDone, settings, setSettings, onAddStarterPack, onCreateSync, syncCode, accessLine, onBuildWeek }) {
   const [step, setStep] = useState(0);
+  const hasTargets = calsFrom(settings?.goals?.protein, settings?.goals?.carbs, settings?.goals?.fat) > 0;
   const [mode, setMode] = useState('calc'); // calc | manual
   const unit = settings.unit || 'lb';
   const [sex, setSex] = useState('male');
@@ -2526,7 +2562,7 @@ function OnboardingModal({ open, onDone, settings, setSettings, onAddStarterPack
   };
   const Dots = () => (
     <div className="flex items-center justify-center gap-1.5 mt-4">
-      {[0, 1, 2, 3].map((i) => (
+      {[0, 1, 2, 3, 4].map((i) => (
         <span key={i} style={{ width: i === step ? 18 : 6, height: 6, borderRadius: 999, background: i === step ? T.lime : T.border, transition: 'width .2s' }} />
       ))}
     </div>
@@ -2535,12 +2571,12 @@ function OnboardingModal({ open, onDone, settings, setSettings, onAddStarterPack
     <button onClick={() => (to === 'done' ? onDone() : setStep(to))} className="w-full text-xs mt-2 py-1.5" style={{ color: T.faint }}>{children}</button>
   );
   return (
-    <Modal open={open} onClose={onDone} title={['Welcome', 'Your targets', 'Your kitchen', 'Keep it safe'][step]} icon={<Flame size={16} style={{ color: T.lime }} />}>
+    <Modal open={open} onClose={onDone} title={['Welcome', 'Your targets', 'Your first week', 'Your kitchen', 'Keep it safe'][step]} icon={<Flame size={16} style={{ color: T.lime }} />}>
       {step === 0 && (
         <>
           <div style={{ ...display, fontSize: 28, lineHeight: 1.05, marginBottom: 10 }}>Plan from your cart.<br />Hit your macros.</div>
           <div className="text-sm mb-4" style={{ color: T.muted, lineHeight: 1.6 }}>
-            Most macro apps start at the plate. This one starts at the store — it builds your meals from the food you'll actually have, scores barcodes against what your week still needs, and learns your real maintenance calories from your own logs.
+            Most macro apps start at the plate. This one starts at the store — it plans a week of meals and one shopping list for your targets, or builds your meals from the food you already have, scores barcodes against what your week still needs, and learns your real maintenance calories from your own logs.
           </div>
           <InstallCard compact />
           <div className="rounded-xl p-3 mb-4" style={{ background: T.bg, border: `1px dashed ${T.borderHi}` }}>
@@ -2599,11 +2635,26 @@ function OnboardingModal({ open, onDone, settings, setSettings, onAddStarterPack
               <PrimaryBtn onClick={applyManual} full dim={!manualOk}><Check size={15} /> Save targets</PrimaryBtn>
             </>
           )}
-          <Skip to={2}>Skip — I'll set them later in Coach</Skip>
+          <Skip to={3}>Skip — I'll set them later in Coach</Skip>
           <Dots />
         </>
       )}
       {step === 2 && (
+        <>
+          <div className="text-sm mb-3" style={{ color: T.muted, lineHeight: 1.6 }}>
+            {hasTargets ? 'Want your first week planned to those targets? ' : ''}Answer four quick questions (budget, what matters, foods you never want, your kitchen) and get seven days of meals with recipes, plus one shopping list by aisle with an estimated total.
+          </div>
+          <div className="rounded-xl p-3 mb-4" style={{ background: T.bg, border: `1px dashed ${T.borderHi}` }}>
+            <div className="text-xs" style={{ color: T.faint, lineHeight: 1.6 }}>
+              Whole-food recipes only. Swap any meal you don't fancy and the list and total update. Nothing is saved until you say so.
+            </div>
+          </div>
+          <PrimaryBtn onClick={() => { setStep(3); if (onBuildWeek) onBuildWeek(); }} full><CalendarRange size={15} /> Build my first week</PrimaryBtn>
+          <Skip to={3}>Skip for now</Skip>
+          <Dots />
+        </>
+      )}
+      {step === 3 && (
         <>
           <div className="text-sm mb-3" style={{ color: T.muted, lineHeight: 1.6 }}>
             Start with a stocked kitchen: <b style={{ color: T.text }}>{STARTER_FOODS.length} everyday whole foods</b> with real macros, plus <b style={{ color: T.text }}>{STARTER_RECIPES.length} meals</b> built from them.
@@ -2618,13 +2669,13 @@ function OnboardingModal({ open, onDone, settings, setSettings, onAddStarterPack
           ) : (
             <PrimaryBtn onClick={() => { onAddStarterPack(); setPackAdded(true); }} full><Plus size={15} /> Stock my kitchen</PrimaryBtn>
           )}
-          <button onClick={() => setStep(3)} className="w-full rounded-xl py-2.5 text-sm mt-2" style={{ background: T.panel2, border: `1px solid ${T.border}`, color: T.muted, fontWeight: 700 }}>
+          <button onClick={() => setStep(4)} className="w-full rounded-xl py-2.5 text-sm mt-2" style={{ background: T.panel2, border: `1px solid ${T.border}`, color: T.muted, fontWeight: 700 }}>
             {packAdded ? 'Next' : 'Start empty instead'}
           </button>
           <Dots />
         </>
       )}
-      {step === 3 && (
+      {step === 4 && (
         <>
           <div className="text-sm mb-3" style={{ color: T.muted, lineHeight: 1.6 }}>
             {accessLine ? `${accessLine} ` : 'Your log lives on this device only. '}Create a <b style={{ color: T.text }}>sync code</b> and your phone and computer share one history — it's also your backup if this device ever gets wiped.
@@ -2904,6 +2955,13 @@ export default function App() {
      not yank the flow out from under them. */
   const [onboardOpen, setOnboardOpen] = useState(false);
   const onboardChecked = useRef(false);
+  /* "Plan my week for me": opened from the Plan tab, or from first run (which
+     steps aside while it is open and picks up at the kitchen step after) */
+  const [weekOpen, setWeekOpen] = useState(false);
+  const weekFromOnboarding = useRef(false);
+  const [planFocus, setPlanFocus] = useState(null); // { date, n } — the Plan tab opens on a just-saved week
+  const openWeek = (fromOnboarding) => { weekFromOnboarding.current = !!fromOnboarding; if (fromOnboarding) setOnboardOpen(false); setWeekOpen(true); };
+  const closeWeek = () => { setWeekOpen(false); if (weekFromOnboarding.current) { weekFromOnboarding.current = false; setOnboardOpen(true); } };
   useEffect(() => {
     if (!ready || onboardChecked.current) return;
     onboardChecked.current = true;
@@ -3236,7 +3294,8 @@ export default function App() {
           <TodayView settings={effSettings} setSettings={setSettings} log={log} setLog={setLog} foods={foods} recipes={recipes} ensureFood={ensureFood} plan={plan} streak={streak} water={water} setWater={setWater} onConsume={takeStock} onRestore={giveStock} />
           </>
         ) : tab === 'plan' ? (
-          <PlanView settings={effSettings} setSettings={setSettings} plan={plan} setPlan={setPlan} groceries={groceries} setGroceries={setGroceries} pantry={pantry} setPantry={setPantry} foods={foods} recipes={recipes} ensureFood={ensureFood} log={log} meals={meals} onUnknownScan={recordUnknownScan} />
+          <PlanView settings={effSettings} setSettings={setSettings} plan={plan} setPlan={setPlan} groceries={groceries} setGroceries={setGroceries} pantry={pantry} setPantry={setPantry} foods={foods} recipes={recipes} ensureFood={ensureFood} log={log} meals={meals} onUnknownScan={recordUnknownScan}
+            onPlanWeek={() => openWeek(false)} focus={planFocus} onFocusUsed={() => setPlanFocus(null)} />
         ) : tab === 'train' ? (
           <TrainView workouts={workouts} setWorkouts={setWorkouts} routines={routines} setRoutines={setRoutines} unit={unit} setUnit={setUnit} />
         ) : (
@@ -3276,7 +3335,15 @@ export default function App() {
       </Modal>
       <OnboardingModal open={onboardOpen} onDone={() => { setOnboardOpen(false); setOnboarded(true); if (!seedState) setSeedState('dismissed'); }}
         settings={settings} setSettings={setSettings} onAddStarterPack={addStarterPack}
-        onCreateSync={syncCreate} syncCode={syncMeta?.code || ''} accessLine={accessLine} />
+        onCreateSync={syncCreate} syncCode={syncMeta?.code || ''} accessLine={accessLine} onBuildWeek={() => openWeek(true)} />
+      {weekOpen && (
+        <Suspense fallback={null}>
+          <WeekPlanner open={weekOpen} onClose={closeWeek} settings={settings} setSettings={setSettings} goals={effSettings.goals} meals={meals}
+            plan={plan} setPlan={setPlan} recipes={recipes} setRecipes={setRecipes} foods={foods} setFoods={setFoods} pantry={pantry} setGroceries={setGroceries}
+            idFn={uid} firstRun={weekFromOnboarding.current}
+            onSaved={(start) => { setPlanFocus((p) => ({ date: start, n: (p?.n || 0) + 1 })); setTab('plan'); closeWeek(); }} />
+        </Suspense>
+      )}
       {eliteOpen && (
         <Suspense fallback={null}>
           <EliteModal open={eliteOpen} onClose={() => setEliteOpen(false)} syncCode={syncMeta?.code || ''} onCreateSync={syncCreate}

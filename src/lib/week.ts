@@ -9,6 +9,7 @@
 import { num, round, calsFrom, addDays, type Macros } from './engine';
 import { WEEK_FOODS, foodNamed, MEAT_GROUPS, type WeekFood, type Aisle, type Group } from './week-foods';
 import { priceOf, type PriceBasis } from './week-prices';
+import { AISLES } from './aisles';
 import { WEEK_RECIPES, type LibRecipe, type Appliance, type MealKind } from './week-recipes';
 
 export type Priority = 'protein' | 'quick' | 'budget' | 'plant' | 'comfort';
@@ -30,11 +31,7 @@ export const NEVER_GROUPS: { id: Group; label: string }[] = [
   { id: 'dairy', label: 'Dairy' }, { id: 'peanut', label: 'Peanuts' }, { id: 'treenut', label: 'Tree nuts' },
   { id: 'gluten', label: 'Gluten (wheat, oats)' }, { id: 'soy', label: 'Soy' },
 ];
-export const AISLES: { id: Aisle; label: string }[] = [
-  { id: 'produce', label: 'Produce' }, { id: 'meat', label: 'Meat & seafood' },
-  { id: 'dairy', label: 'Dairy & eggs' }, { id: 'bakery', label: 'Bakery' },
-  { id: 'pantry', label: 'Pantry' }, { id: 'frozen', label: 'Frozen' }, { id: 'other', label: 'Other' },
-];
+export { AISLES };
 
 /** The answers a person gives once (kept in settings.week, all optional). */
 export type WeekAnswers = {

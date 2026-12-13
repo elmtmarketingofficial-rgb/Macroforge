@@ -23,8 +23,9 @@
    - anything else: marked `yieldSource: 'estimate'`, or 1 when the food is
      used exactly as sold (milk, cheese, oil, spices). */
 import { STARTER_FOODS } from './starter';
+import type { Aisle } from './aisles';
 
-export type Aisle = 'produce' | 'meat' | 'dairy' | 'bakery' | 'pantry' | 'frozen' | 'other';
+export type { Aisle };
 /** What a "never include" answer can rule out in one tap. */
 export type Group = 'beef' | 'pork' | 'poultry' | 'fish' | 'shellfish' | 'egg' | 'dairy' | 'peanut' | 'treenut' | 'gluten' | 'soy';
 /** Groups that make a dish not plant-forward. */

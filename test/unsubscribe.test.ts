@@ -137,14 +137,18 @@ describe('unsubscribing', () => {
     expect(sent).toHaveLength(0);
   });
 
-  it('a second tap, or a token that matches nobody, removes nothing else and says the same thing', async () => {
+  it('a second tap, or a token that matches nobody, removes nothing else and does not claim it did', async () => {
     const { mock, h } = await signedUp();
     const t = unsubToken(A, SECRET);
-    await run(h, { method: 'POST', query: { u: t } });
+    const first = await run(h, { method: 'POST', query: { u: t } });
+    expect(first.body).toContain("You're unsubscribed");
     const again = await run(h, { method: 'POST', query: { u: t } });
     expect(again.status).toBe(200);
+    expect(again.body).toContain('Nothing to unsubscribe');
+    expect(again.body).not.toContain("You're unsubscribed");
     const stranger = await run(h, { method: 'POST', query: { u: unsubToken('nobody@example.net', SECRET) } });
     expect(stranger.status).toBe(200);
+    expect(stranger.body).toContain('Nothing to unsubscribe');
     expect(mock.hashes.get('mf:signups')!.has(B)).toBe(true);
     expect((await unsubscribe({ redis: mock.redis, token: t, secret: SECRET })).removed).toBe(false);
   });
@@ -159,10 +163,12 @@ describe('unsubscribing', () => {
     expect(mock.hashes.get('mf:signups')!.size).toBe(2);
   });
 
-  it('a token signed with another secret matches nobody', async () => {
+  it('a token signed with another secret matches nobody, and the page says so', async () => {
     const { mock, h } = await signedUp();
-    await run(h, { method: 'POST', query: { u: unsubToken(A, 'not-the-server-secret') } });
+    const r = await run(h, { method: 'POST', query: { u: unsubToken(A, 'not-the-server-secret') } });
     expect(mock.hashes.get('mf:signups')!.has(A)).toBe(true);
+    expect(r.body).toContain('Nothing to unsubscribe');
+    expect(r.body).not.toContain("You're unsubscribed");
   });
 });
 

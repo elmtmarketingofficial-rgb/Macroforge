@@ -75,6 +75,13 @@ function TrainerNewsCard({ rows, onDismiss }) {
    sync; null for everyone else, whose subscription request is unchanged. */
 let pushMemberCode = null;
 
+/* Left in localStorage by "Clear this device". Every window of the app on a
+   device (two tabs, or the installed app beside a browser tab) shares one
+   storage, so a window that sees a mark it did not see before knows the
+   device was cleared under it (see clearSeen in App). */
+const CLEAR_MARK = 'mf2_cleared';
+const readClearMark = () => { try { return localStorage.getItem(CLEAR_MARK) || ''; } catch { return ''; } };
+
 /* Recharts loads in its own lazy chunk — see Charts.jsx */
 const lazyChart = (name) => React.lazy(() => import('./Charts.jsx').then((m) => ({ default: m[name] })));
 const CaloriesChart = lazyChart('CaloriesChart');
@@ -2475,7 +2482,7 @@ function ClearDeviceModal({ open, onClose, onConfirm, syncLinked, trainerOnDevic
       </div>
       {syncLinked && (
         <button onClick={onDeleteSyncedCopy} className="w-full text-xs mt-3 py-1.5" style={{ color: T.faint }}>
-          Delete the synced copy instead? <span style={{ color: T.muted, fontWeight: 700 }}>Device sync → Delete synced copy</span>
+          Delete the synced copy first? <span style={{ color: T.muted, fontWeight: 700 }}>Device sync → Delete synced copy</span>
         </button>
       )}
     </Modal>
@@ -2606,7 +2613,7 @@ function OnboardingModal({ open, onDone, settings, setSettings, onAddStarterPack
           </div>
           <InstallCard compact />
           <div className="rounded-xl p-3 mb-4" style={{ background: T.bg, border: `1px dashed ${T.borderHi}` }}>
-            <div className="text-xs" style={{ color: T.muted, lineHeight: 1.55 }}>Two minutes of setup and the whole thing works. No account, no password. For ages {MIN_AGE} and over. {accessLine || 'What you log is kept on this device. Food search, photo scans and sync send data off it only when you use them.'}</div>
+            <div className="text-xs" style={{ color: T.muted, lineHeight: 1.55 }}>Two minutes of setup and the whole thing works. No account, no password. For ages {MIN_AGE} and over. {accessLine || 'What you log is kept on this device. Food search, scans, reminders and sync send data off it only when you use them, and the app counts visits without what you log.'}</div>
           </div>
           <PrimaryBtn onClick={() => setStep(1)} full>Set it up <ArrowRight size={15} /></PrimaryBtn>
           <Dots />
@@ -3057,16 +3064,45 @@ export default function App() {
      already out when that happens stops at its next step and can neither push
      nor put the link back (syncRound's stillLinked). */
   const syncEpoch = useRef(0);
+  /* The clear mark this window has already acted on. If storage holds a newer
+     one, another window cleared the device: this one must not sync again with
+     the data and link it still holds in memory, or the link would be saved
+     back over the cleared storage (and the next launch would push the empty
+     stores). It clears itself instead (adoptClear, below). */
+  const clearSeen = useRef(null);
+  if (clearSeen.current === null) clearSeen.current = readClearMark();
+  const clearedElsewhere = () => { const m = readClearMark(); return !!m && m !== clearSeen.current; };
+  const adoptClearRef = useRef(() => {});
   const doSync = async () => {
+    if (clearedElsewhere()) { adoptClearRef.current(); return; }
     const { meta, payload, ready: ok } = syncRef.current;
     if (!ok || !meta || !meta.code || syncBusy.current) return;
+    /* A link saved before this device was last cleared is dead: the clear
+       unlinked every window, and one that missed it may have saved its link
+       back over the cleared storage. Syncing with it after the person has
+       started again (the starter pack back, say) would read their old records
+       as deleted and delete them from the synced copy. Leave sync instead. */
+    const mark = Number(readClearMark()) || 0;
+    if (mark && Math.max(meta.at || 0, meta.linkedAt || 0) <= mark) {
+      syncUnlink();
+      storage.set('mf2_sync', 'null', false).catch(() => {});
+      setNotice('This device was cleared, so it has left sync. Your synced copy is untouched: link again with your sync code to bring it back.');
+      return;
+    }
     syncBusy.current = true;
     const epoch = syncEpoch.current;
-    const stillLinked = () => syncEpoch.current === epoch;
+    const stillLinked = () => syncEpoch.current === epoch && !clearedElsewhere();
     setSyncStatus({ busy: true, error: '' });
     try {
       const r = await syncRound({ meta, payload, fetchFn: (u, i) => fetch(u, i), stillLinked });
       if (r.kind === 'stopped') return;
+      if (r.kind === 'bare') {
+        // empty but still linked: leave sync, never push (see syncRound)
+        syncUnlink();
+        storage.set('mf2_sync', 'null', false).catch(() => {});
+        setNotice('This device had nothing on it, so it left sync instead of syncing. Your synced copy is untouched: link again with your sync code to bring it back.');
+        return;
+      }
       if (r.merged) applyPayload(r.merged);
       if (r.kind === 'conflict') { syncBusy.current = false; setTimeout(doSync, 1200); return; } // raced another device — re-pull & re-merge
       setSyncMeta(r.meta);
@@ -3094,7 +3130,8 @@ export default function App() {
   const syncCreate = (given) => {
     // Elite passes the code it was just redeemed against; buttons pass a click event
     const code = typeof given === 'string' && normSyncCode(given) === given ? given : makeSyncCode();
-    setSyncMeta({ code, rev: 0, base: {}, at: 0 });
+    // linkedAt: a link made after this device was last cleared is live (doSync)
+    setSyncMeta({ code, rev: 0, base: {}, at: 0, linkedAt: Date.now() });
     setTimeout(doSync, 100);
     return code;
   };
@@ -3215,9 +3252,15 @@ export default function App() {
   /* The server keeps this device's reminder schedule and, for Elite, which
      member it belongs to. A cleared device takes itself off both, the same way
      turning reminders off does, so nothing keeps arriving for data that is gone. */
-  const dropPushSubscription = async () => {
+  /* Forgotten BEFORE the device leaves sync: the reminder effect above would
+     otherwise see the code change and register this device again (under no
+     code) while dropPushSubscription is deleting it. */
+  const forgetPushMember = () => {
     try { localStorage.removeItem('mf2_pushMember'); localStorage.removeItem('mf2_fired'); } catch {}
     pushMemberCode = null;
+  };
+  const dropPushSubscription = async () => {
+    forgetPushMember();
     try {
       if (!('serviceWorker' in navigator)) return;
       const reg = await navigator.serviceWorker.getRegistration();
@@ -3232,21 +3275,48 @@ export default function App() {
      code, so the next sync pushed the empty stores and the merge deleted every
      record from the synced copy and from every linked device. Deleting the
      synced copy is a separate choice: Device sync → Delete synced copy. */
+  /* What "Clear this device" erases (src/lib/privacy.ts clearDeviceText says
+     the same to the person). */
+  const wipeDevice = () => {
+    setSettings(DEFAULT_SETTINGS); setFoods([]); setRecipes([]); setLog([]); setPlan([]); setGroceries([]);
+    setPantry([]); setWater([]); setUnknownScans([]); setWorkouts([]); setRoutines([]); setWeights([]);
+    setAssignments([]); setChatLog([]);
+    // the trainer key opens every client's data: clearing the device includes it
+    setTrainerAcct(null); setEliteState(null);
+    setTrainerSeen('');
+    // and nothing else that ties this device to a person: the invite key (its
+    // record names the address), an Elite code being tried, an admin token
+    try { ['mf2_trainerSeen', 'mf2_key', 'mf2_elitePending', 'mf2_adminToken'].forEach((k) => localStorage.removeItem(k)); } catch {}
+    setAdminToken(''); setInvited(false);
+    setSeedState(''); setSeedVersion(0); setOnboarded(false); // a true fresh start, onboarding included
+  };
+  /* Another window cleared the device (clearSeen): this one empties itself
+     and leaves sync too, without touching the server or the reminders (the
+     window that cleared did both). */
+  adoptClearRef.current = () => {
+    clearSeen.current = readClearMark();
+    syncUnlink();
+    wipeDevice();
+    setClearOpen(false);
+    setNotice('MacroForge was cleared in another window on this device, so this window is cleared too.');
+  };
+  useEffect(() => {
+    const onStorage = (e) => { if (e.key === CLEAR_MARK && clearedElsewhere()) adoptClearRef.current(); };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
   const clearAll = async () => {
     const wasLinked = !!syncRef.current.meta?.code;
+    forgetPushMember();
     try {
       await clearThisDevice({
         unlink: syncUnlink,
         saveUnlink: () => storage.set('mf2_sync', 'null', false),
         wipe: () => {
-          setSettings(DEFAULT_SETTINGS); setFoods([]); setRecipes([]); setLog([]); setPlan([]); setGroceries([]);
-          setPantry([]); setWater([]); setUnknownScans([]); setWorkouts([]); setRoutines([]); setWeights([]);
-          setAssignments([]); setChatLog([]);
-          // the trainer key opens every client's data: clearing the device includes it
-          setTrainerAcct(null); setEliteState(null);
-          setTrainerSeen('');
-          try { localStorage.removeItem('mf2_trainerSeen'); } catch {}
-          setSeedState(''); setSeedVersion(0); setOnboarded(false); // a true fresh start, onboarding included
+          // tell every other window of the app on this device (clearSeen)
+          try { localStorage.setItem(CLEAR_MARK, String(Date.now())); } catch {}
+          clearSeen.current = readClearMark();
+          wipeDevice();
         },
       });
     } catch {

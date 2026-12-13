@@ -92,9 +92,12 @@ const ipOf = (req) =>
    48 hours). What is stored is a hash of the address, the day and a server
    secret: the same address gets the same bucket all day, a different one the
    next day, and without the secret the hash cannot be turned back into an
-   address by trying every IPv4 one. Where no ADMIN_TOKEN is set (local runs,
-   previews) a random secret per server instance stands in, which only makes
-   the limit looser there. */
+   address by trying every IPv4 one. The secret is ADMIN_TOKEN, which the
+   admin screens also send in their request URLs (App.jsx ReportsModal:
+   ?token=): anyone who can read those request logs holds it, so a secret of
+   its own would be stronger (an open follow-up, PRIVACY-FIXES.md). Where no
+   ADMIN_TOKEN is set (local runs, previews) a random secret per server
+   instance stands in, which only makes the limit looser there. */
 const FALLBACK_SALT = randomBytes(16).toString('hex');
 export function addressBucket(req, day, salt = process.env.ADMIN_TOKEN || FALLBACK_SALT) {
   return `i:${createHash('sha256').update(`photo|${day}|${ipOf(req)}|${salt}`).digest('hex').slice(0, 24)}`;

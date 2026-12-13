@@ -186,6 +186,7 @@
           </label>
           <div class="fine">Your email is used for updates about MacroForge, and for Afterload only if you tick that box. No sharing, and every email has an unsubscribe link.</div>
           <div class="ok" id="ok">Done — check your inbox. The link in it also switches on 30 photo scans a day.</div>
+          <div class="ok" id="ok2">You're on the list, but the email didn't go out just now. Sign up again in a few minutes to get it.</div>
           <div class="err" id="err">That didn't go through — check the email and try again.</div>
         </form>
       </div>
@@ -245,16 +246,20 @@
       document.getElementById('f').addEventListener('submit', function (ev) {
         ev.preventDefault();
         var email = document.getElementById('email').value.trim();
-        var ok = document.getElementById('ok'), err = document.getElementById('err'), go = document.getElementById('go');
-        ok.style.display = 'none'; err.style.display = 'none';
+        var ok = document.getElementById('ok'), ok2 = document.getElementById('ok2'), err = document.getElementById('err'), go = document.getElementById('go');
+        ok.style.display = 'none'; ok2.style.display = 'none'; err.style.display = 'none';
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { err.style.display = 'block'; return; }
         go.disabled = true; go.textContent = 'Adding…';
         fetch('/api/signup', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email: email, device: device, source: source(), afterload: document.getElementById('afterload').checked })
         }).then(function (r) {
-          if (!r.ok && r.status !== 202) throw new Error('bad status');
-          ok.style.display = 'block';
+          if (!r.ok) throw new Error('bad status'); // 202: nothing was stored
+          return r.json();
+        }).then(function (d) {
+          if (!d || !d.stored) throw new Error('not stored');
+          // only promise an email that went out (now, or within the hour)
+          (d.invited || d.recent ? ok : ok2).style.display = 'block';
           document.getElementById('f').reset(); // also clears the consent box
           chips.forEach(function (x) { x.classList.remove('on'); });
         }).catch(function () { err.style.display = 'block'; })

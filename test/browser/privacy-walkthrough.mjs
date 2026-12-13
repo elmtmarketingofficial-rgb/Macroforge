@@ -41,6 +41,14 @@ const allRequests = []; // every request any page made
 const local = (u) => ['127.0.0.1', 'localhost'].includes(new URL(u).hostname);
 
 const browser = await chromium.launch();
+const pageLabels = new WeakMap(); // two windows can share one device (context)
+function watch(page, label) {
+  pageLabels.set(page, label);
+  page.on('request', (r) => allRequests.push({ label, url: r.url(), type: r.resourceType() }));
+  page.on('pageerror', (e) => errors.push(`${label}: ${e.message}`));
+  page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_FAILED|va\.vercel-scripts/.test(m.text())) errors.push(`${label} console: ${m.text().slice(0, 200)}`); });
+  return page;
+}
 async function device(label) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, serviceWorkers: 'block' });
   await ctx.route((url) => !local(url.href), (r) => { refused.push({ label, url: r.request().url() }); return r.abort(); });
@@ -53,13 +61,12 @@ async function device(label) {
       if (u.pathname === '/api/sync') out = await call(sync, { method: r.method(), query: Object.fromEntries(u.searchParams), headers: r.headers(), body });
       else if (u.pathname === '/api/photo') out = { status: 503, body: { error: 'not configured', configured: false } }; // no model call, ever
     } catch (e) { out = { status: 500, body: { error: String(e) } }; }
-    apiLog.push({ label, at: Date.now(), method: r.method(), path: u.pathname + u.search, codeHeader: !!r.headers()['x-sync-code'], status: out.status });
+    let who = label;
+    try { who = pageLabels.get(r.frame().page()) || label; } catch {}
+    apiLog.push({ label: who, at: Date.now(), method: r.method(), path: u.pathname + u.search, codeHeader: !!r.headers()['x-sync-code'], status: out.status });
     await route.fulfill({ status: out.status, contentType: 'application/json', body: JSON.stringify(out.body ?? null) });
   });
-  const page = await ctx.newPage();
-  page.on('request', (r) => allRequests.push({ label, url: r.url(), type: r.resourceType() }));
-  page.on('pageerror', (e) => errors.push(`${label}: ${e.message}`));
-  page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_FAILED|va\.vercel-scripts/.test(m.text())) errors.push(`${label} console: ${m.text().slice(0, 200)}`); });
+  const page = watch(await ctx.newPage(), label);
   return { page, ctx };
 }
 const shot = async (page, name) => { await page.waitForTimeout(300); await page.screenshot({ path: join(SHOTS, `${name}.png`) }); };
@@ -77,17 +84,29 @@ const held = (page, key) => page.evaluate((k) => new Promise((resolve) => {
 const serverCopy = () => { const raw = mock.kv.get(keysFor(CODE_HOLDER.code).data); return raw ? JSON.parse(raw) : null; };
 const serverRev = () => mock.kv.get(keysFor(CODE_HOLDER.code).rev) || '0';
 const CODE_HOLDER = { code: '' };
+/* Writes a value into a device's storage the way src/storage.ts does. */
+const putHeld = (page, key, value) => page.evaluate(([k, v]) => new Promise((resolve) => {
+  const open = indexedDB.open('macroforge', 1);
+  open.onsuccess = () => {
+    const tx = open.result.transaction('kv', 'readwrite');
+    tx.objectStore('kv').put(JSON.stringify(v), k);
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => resolve(false);
+  };
+  open.onerror = () => resolve(false);
+}), [key, value]);
+const WEIGH_IN = { id: 'third-device-weigh-in', date: '2026-12-11', weight: 181 }; // made up
 const waitFor = async (fn, ms = 20000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 250)); } return false; };
 
 try {
   /* ================= the phone: first run ================= */
-  const { page: a } = await device('phone');
+  const { page: a, ctx: phone } = await device('phone');
   await a.goto(BASE);
   await a.getByRole('button', { name: /Set it up/ }).waitFor();
   const welcome = await text(a);
   check('Welcome says "For ages 13 and over" once', (welcome.match(/For ages 13 and over/g) || []).length === 1);
   check('Welcome no longer says "Everything lives on this device"', !welcome.includes('Everything lives on this device'));
-  check('Welcome says what is kept on the device and what leaves it', welcome.includes('What you log is kept on this device. Food search, photo scans and sync send data off it only when you use them.'));
+  check('Welcome says what is kept on the device and what leaves it', welcome.includes('What you log is kept on this device. Food search, scans, reminders and sync send data off it only when you use them, and the app counts visits without what you log.'));
   await shot(a, '01-welcome');
 
   await a.getByRole('button', { name: /Set it up/ }).click();
@@ -138,6 +157,22 @@ try {
   const bRecipes0 = ((await held(b, 'mf2_recipes')) || []).length;
   check('The laptop holds the account after linking', bFoods0 === s0.foods.length && bFoods0 > 0, `${bFoods0} foods, ${bRecipes0} recipes`);
 
+  /* a third device adds a weigh-in, through the real handler; the phone and laptop pull it */
+  const third = await call(sync, { method: 'POST', headers: {}, body: { code: CODE_HOLDER.code, baseRev: Number(serverRev()), data: { ...serverCopy(), weights: [WEIGH_IN] } } });
+  check('A third device added a weigh-in to the account', third.status === 200 && serverCopy().weights.length === 1, `status ${third.status}`);
+  for (const p of [a, b]) await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // the app syncs on coming back
+  const phoneHasIt = await waitFor(async () => ((await held(a, 'mf2_sync'))?.base?.weights || []).length === 1);
+  await waitFor(async () => ((await held(b, 'mf2_weights')) || []).length === 1);
+  check('The phone and the laptop both pulled it', phoneHasIt && ((await held(b, 'mf2_weights')) || []).length === 1);
+  const oldLink = await held(a, 'mf2_sync'); // the phone's link as a stale window would hold it
+
+  /* ================= a second window of the app on the phone ================= */
+  const a2 = watch(await phone.newPage(), 'phone-window-2');
+  await a2.goto(BASE);
+  const a2Linked = await waitFor(async () => (await held(a2, 'mf2_sync'))?.code === CODE_HOLDER.code);
+  await a2.waitForTimeout(1500); // its first sync round
+  check('A second window on the phone opens linked, with the account', a2Linked && ((await held(a2, 'mf2_weights')) || []).length === 1);
+
   /* ================= clear the phone ================= */
   const before = JSON.stringify(serverCopy());
   const revBefore = serverRev();
@@ -146,10 +181,12 @@ try {
   await a.getByRole('button', { name: 'Clear this device', exact: true }).waitFor();
   const confirmText = await a.locator('.fixed').last().innerText();
   check('The confirm says only this device is cleared and the synced copy is kept', confirmText.includes('leaves sync first, so only this device is cleared') && confirmText.includes('Your synced copy and your other devices keep everything'));
-  check('Deleting the synced copy is offered as its own step', confirmText.includes('Delete the synced copy instead?'));
+  check('Deleting the synced copy is offered as its own step, to do first', confirmText.includes('To delete the synced copy too, do that first') && confirmText.includes('Delete the synced copy first?'));
   await shot(a, '04-clear-confirm');
   const clearedAt = Date.now();
   await a.getByRole('button', { name: 'Clear this device', exact: true }).click();
+  const a2Saw = await waitFor(async () => (await text(a2)).includes('cleared in another window'), 3500);
+  await shot(a2, '05b-second-window-cleared');
   await a.waitForTimeout(7000); // past the 4 s push debounce and the 450 ms save
   await shot(a, '05-after-clear');
   const aSync = await held(a, 'mf2_sync');
@@ -158,6 +195,12 @@ try {
   const phonePushesAfter = apiLog.filter((x) => x.label === 'phone' && x.at >= clearedAt && x.path.startsWith('/api/sync'));
   check('The phone sent nothing to /api/sync after the clear', phonePushesAfter.length === 0, phonePushesAfter.map((x) => `${x.method} ${x.path}`).join(', '));
   check('The server copy is byte-for-byte what it was, same rev', JSON.stringify(serverCopy()) === before && serverRev() === revBefore, `rev ${revBefore} -> ${serverRev()}`);
+  check('The second window cleared itself too, and said why', a2Saw && ((await held(a2, 'mf2_weights')) || []).length === 0);
+  await a2.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await a2.waitForTimeout(1500);
+  const a2Calls = apiLog.filter((x) => x.label === 'phone-window-2' && x.at >= clearedAt && x.path.startsWith('/api/sync'));
+  check('The second window made no sync request after the clear, and the link stayed off', a2Calls.length === 0 && (await held(a, 'mf2_sync')) === null, a2Calls.map((x) => `${x.method} ${x.path}`).join(', '));
+  await a2.close();
 
   // the laptop syncs and keeps everything
   await b.getByRole('button', { name: /sync now/ }).click().catch(async () => {
@@ -196,6 +239,29 @@ try {
   await a.waitForTimeout(800);
   check('Tapping Analyze sends exactly one photo request (answered locally, no model call)', apiLog.filter((x) => x.path.startsWith('/api/photo')).length === photoCallsBefore + 1);
 
+  /* ================= a stale link written back over the cleared phone ================= */
+  // the person starts again on the phone and stocks the starter pack...
+  await a.reload();
+  await a.getByRole('button', { name: /Set it up/ }).click();
+  const n2 = a.locator('input[type=number]');
+  await n2.nth(0).fill('30'); await n2.nth(1).fill('175'); await n2.nth(2).fill('180');
+  await a.getByRole('button', { name: /Use these targets/ }).click();
+  await a.getByRole('button', { name: /Skip for now/ }).click();
+  await a.getByRole('button', { name: /Stock my kitchen/ }).click();
+  const restocked = await waitFor(async () => ((await held(a, 'mf2_foods')) || []).length > 0);
+  await a.waitForTimeout(900);
+  // ...and a window that missed the clear has saved its old link back
+  await putHeld(a, 'mf2_sync', oldLink);
+  const staleAt = Date.now();
+  const serverBeforeStale = JSON.stringify(serverCopy());
+  await a.reload();
+  const sawStale = await waitFor(async () => (await text(a)).includes('This device was cleared, so it has left sync'), 8000);
+  await shot(a, '11-stale-link-relaunch');
+  await a.waitForTimeout(1500);
+  const staleCalls = apiLog.filter((x) => x.label === 'phone' && x.at >= staleAt && x.path.startsWith('/api/sync'));
+  check('Restocked after the clear, with the old link written back, the phone leaves sync instead of syncing', restocked && sawStale && (await held(a, 'mf2_sync')) === null);
+  check('It made no sync request, and the synced copy still has the weigh-in', staleCalls.length === 0 && JSON.stringify(serverCopy()) === serverBeforeStale && serverCopy().weights.length === 1, staleCalls.map((x) => `${x.method} ${x.path}`).join(', '));
+
   /* ================= what Vercel Analytics is handed ================= */
   const { page: c } = await device('analytics');
   await c.goto(`${BASE}?k=MadeUpKey123&utm_source=reddit#admin=made-up-token`);
@@ -233,6 +299,15 @@ try {
   await ctl.evaluate(() => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=Anton'; document.head.appendChild(l); });
   await ctl.waitForTimeout(800);
   check('CONTROL: a page that asks Google for a font is caught by this recorder', allRequests.some((r) => r.label === 'control' && /fonts\.googleapis\.com/.test(r.url)) && refused.some((r) => r.label === 'control' && /fonts\.googleapis\.com/.test(r.url)));
+
+  /* CONTROL, last because it changes the synced copy: the same relaunch with
+     the clear mark gone (what the app had before this fix) syncs the stale
+     link, and the merge deletes the weigh-in from the synced copy */
+  await a.evaluate(() => localStorage.removeItem('mf2_cleared'));
+  await putHeld(a, 'mf2_sync', oldLink);
+  await a.reload();
+  const lost = await waitFor(() => (serverCopy()?.weights || []).length === 0, 12000);
+  check('CONTROL: without the clear mark the same relaunch deletes the weigh-in from the synced copy', lost, `weights on server: ${(serverCopy()?.weights || []).length}`);
 
   /* the sync code never went in a URL */
   const syncCalls = apiLog.filter((x) => x.path.startsWith('/api/sync'));

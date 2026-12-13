@@ -132,21 +132,38 @@ export function pullRequest(code: string, sinceRev: number): { url: string; init
   };
 }
 
-export type SyncMeta = { code: string; rev: number; base: SyncPayload; at?: number };
+/** at: when the last round finished (0 until the first). linkedAt: when a new
+ *  code was made on this device; App.jsx doSync drops a link older than the
+ *  device's last clear. */
+export type SyncMeta = { code: string; rev: number; base: SyncPayload; at?: number; linkedAt?: number };
 type FetchLike = (url: string, init?: any) => Promise<{ ok: boolean; status: number; json(): Promise<any> }>;
 export type SyncRoundResult =
   | { kind: 'stopped' }
+  | { kind: 'bare' }
   | { kind: 'conflict'; merged: SyncPayload | null }
   | { kind: 'done'; merged: SyncPayload | null; meta: SyncMeta };
+
+/** How many records a payload holds across the synced stores (settings aside). */
+export function recordCount(p: SyncPayload | null | undefined): number {
+  let n = 0;
+  for (const s of SYNC_STORES) if (Array.isArray(p?.[s])) n += p![s].length;
+  return n;
+}
 
 /** One pull, merge and push for a device: App.jsx's doSync without React.
  *  `stillLinked` is asked after every network call. When it says no (the
  *  device was unlinked or cleared while the round was out), the round stops
  *  and hands nothing back, so it can neither restore the link nor push.
- *  'conflict' means another device pushed first: pull again and re-merge. */
+ *  'conflict' means another device pushed first: pull again and re-merge.
+ *  'bare' means the device holds no records at all while its last sync held
+ *  some: it was emptied (cleared in another window of the app, say) but is
+ *  still linked. Merging would read every record as deleted and delete it
+ *  from the synced copy and every other device, so the round makes no
+ *  request at all: the device must leave sync instead (12 Dec 2026). */
 export async function syncRound({ meta, payload, fetchFn, stillLinked = () => true }: {
   meta: SyncMeta; payload: SyncPayload; fetchFn: FetchLike; stillLinked?: () => boolean;
 }): Promise<SyncRoundResult> {
+  if (recordCount(payload) === 0 && recordCount(meta.base) > 0) return { kind: 'bare' };
   let rev = meta.rev || 0;
   let base = meta.base || {};
   let current = payload;

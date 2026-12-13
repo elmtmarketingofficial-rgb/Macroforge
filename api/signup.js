@@ -26,7 +26,7 @@ Three things worth doing first (about two minutes):
 
 2. Walk through the setup. It asks your height, weight and age to work out daily targets. Don't skip it — the meal planner and the barcode scanner both need targets before they can do anything useful.
 
-3. Create a sync code at the end. There are no accounts or passwords: your data lives on your device, and that code is both your backup and how you link your phone and computer to the same history. Keep it somewhere safe.
+3. Create a sync code at the end. There are no accounts or passwords: the code links your phone and computer to one history, kept on MacroForge's server, and it is your backup. Without a code, what you log stays on your device. Keep it somewhere safe.
 
 What would help most:
 
@@ -57,7 +57,7 @@ const inviteHtml = (link, key, unsub) => `<!doctype html><html><body style="marg
   <div style="font-size:11px;letter-spacing:1.5px;color:#5b5b65;font-weight:700;margin-bottom:10px;">THREE THINGS FIRST</div>
   <p style="color:#c9c9cf;margin:0 0 10px;"><b style="color:#f3f3f1;">1. Install it.</b> Your browser will offer &ldquo;Add to Home Screen&rdquo; or &ldquo;Install app&rdquo;. It then runs like a normal app and works offline.</p>
   <p style="color:#c9c9cf;margin:0 0 10px;"><b style="color:#f3f3f1;">2. Do the setup.</b> It asks height, weight and age to work out your targets. Don't skip it — the planner and the scanner both need targets to be useful.</p>
-  <p style="color:#c9c9cf;margin:0 0 22px;"><b style="color:#f3f3f1;">3. Save your sync code.</b> No accounts, no passwords: your data lives on your device. The code is your backup and how you link phone and laptop.</p>
+  <p style="color:#c9c9cf;margin:0 0 22px;"><b style="color:#f3f3f1;">3. Save your sync code.</b> No accounts, no passwords: the code links phone and laptop to one history, kept on MacroForge's server, and is your backup. Without a code, what you log stays on your device.</p>
 
   <div style="font-size:11px;letter-spacing:1.5px;color:#5b5b65;font-weight:700;margin-bottom:10px;">WHAT WOULD HELP MOST</div>
   <p style="color:#c9c9cf;margin:0 0 6px;">&bull; Log a few days of food</p>
@@ -118,12 +118,16 @@ export function createSignupHandler({ redis, configured, env = process.env, fetc
       if (!TOKEN_RE.test(token)) return sendPage(res, 400, unsubPage({ bad: true }));
       if (req.method === 'POST') {
         if (!configured || !env.ADMIN_TOKEN) return sendPage(res, 503, unsubPage({ unavailable: true }));
+        let out;
         try {
-          await unsubscribe({ redis, token, secret: env.ADMIN_TOKEN });
+          out = await unsubscribe({ redis, token, secret: env.ADMIN_TOKEN });
         } catch {
           return sendPage(res, 503, unsubPage({ unavailable: true }));
         }
-        return sendPage(res, 200, unsubPage({ done: true }));
+        // only say it's done when something was taken off: a link signed with
+        // another secret, or one already used, matches nobody
+        if (!out.removed) console.warn('unsubscribe: link matched no signup');
+        return sendPage(res, 200, unsubPage(out.removed ? { done: true } : { nomatch: true }));
       }
       return sendPage(res, 200, unsubPage({ token }));
     }
@@ -159,7 +163,8 @@ export function createSignupHandler({ redis, configured, env = process.env, fetc
         afterload: shopOptIn || prev.afterload === true,
         afterloadAt: prev.afterloadAt || (shopOptIn ? Date.now() : null),
       }));
-      return res.status(200).json({ stored: true, invited: invite.sent, resent: Boolean(existing && invite.sent) });
+      // recent: an invite went out within the hour, so it is already in the inbox
+      return res.status(200).json({ stored: true, invited: invite.sent, recent: !mayResend, resent: Boolean(existing && invite.sent) });
     }
     if (req.method === 'GET') {
       const token = (req.query && req.query.token) || '';

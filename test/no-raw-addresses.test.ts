@@ -18,9 +18,10 @@ const DAY1 = new Date('2026-12-12T15:00:00Z');
 const DAY2 = new Date('2026-12-13T15:00:00Z');
 
 describe('the photo limiter stores no address (item 3)', () => {
-  it('CONTROL: the old bucket held the raw address, and this check sees it', () => {
-    const oldBucket = `mf:photoq:i:${IP}:2026-12-12`; // what api/photo.js wrote until 12 Dec 2026
-    expect(oldBucket).toContain(IP);
+  it('CONTROL: the old bucket held the raw address, and this check sees it', async () => {
+    const mock = createRedisMock();
+    await mock.redis('INCR', `mf:photoq:i:${IP}:2026-12-12`); // what api/photo.js wrote until 12 Dec 2026
+    expect(everythingStored(mock)).toContain(IP);
   });
 
   it('a keyless scan is counted under a hash: the address is in no key, value or call', async () => {

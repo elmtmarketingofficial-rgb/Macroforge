@@ -49,10 +49,11 @@ export function analyticsUrl(raw: string): string {
    exactly what will happen and nothing that will not. */
 export function clearDeviceText({ syncLinked, trainerOnDevice }: { syncLinked: boolean; trainerOnDevice: boolean }): string[] {
   const lines = [
-    'This erases your log, plans, shopping list, pantry, workouts, weigh-ins, foods, recipes, coach chat and settings from this device, and stops its reminders. It can’t be undone, so export a backup first if you might want it.',
+    'This erases your log, plans, shopping list, pantry, workouts, weigh-ins, foods, recipes, coach chat and settings from this device, with the key from your invite email, and stops its reminders. It can’t be undone, so export a backup first if you might want it.',
   ];
   if (syncLinked) {
-    lines.push('This device leaves sync first, so only this device is cleared. Your synced copy and your other devices keep everything. Deleting the synced copy as well is a separate step, below.');
+    lines.push('This device leaves sync first, so only this device is cleared. Your synced copy and your other devices keep everything.');
+    lines.push('To delete the synced copy too, do that first (below). Once this device has left sync it can’t, unless you link it again with your sync code.');
   }
   if (trainerOnDevice) {
     lines.push('Your trainer account is signed out of this device too. Your clients keep everything you added; you’ll need your recovery key to use the account here again.');

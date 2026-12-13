@@ -5,6 +5,9 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
   build: {
+    // fonts stay files, however small: each one loads only when a page uses a
+    // character in its range (src/fonts.css), never inlined into the stylesheet
+    assetsInlineLimit: (file) => (file.endsWith('.woff2') ? false : undefined),
     rollupOptions: {
       input: {
         main: resolve(__dirname, 'index.html'),

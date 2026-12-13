@@ -76,11 +76,13 @@ const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 
 /** The page the email's link opens. Only a POST unsubscribes: mail scanners
  *  and link previews open links with GET, and must not unsubscribe anyone. */
-export function unsubPage({ token, done, bad, unavailable }) {
+export function unsubPage({ token, done, nomatch, bad, unavailable }) {
   const body = bad
     ? `<h1>That link isn't complete</h1><p>Copy the whole unsubscribe link from the email, or reply to the email and ask to be taken off.</p>`
     : unavailable
       ? `<h1>That didn't go through</h1><p>Try the link again in a little while, or reply to the email and ask to be taken off.</p>`
+    : nomatch
+      ? `<h1>Nothing to unsubscribe</h1><p>No signup matches this link, so there is nothing to take off: it may have been used already. If MacroForge emails still reach you, reply to one and ask to be taken off.</p>`
     : done
       ? `<h1>You're unsubscribed</h1><p>MacroForge won't email you again. Your signup is deleted, and so is any Afterload consent you gave with it.</p><p>The app itself works the same. If you change your mind, sign up again at /join.</p>`
       : `<h1>Unsubscribe from MacroForge emails?</h1><p>This stops every MacroForge email to you and deletes your signup, including any Afterload consent you gave with it.</p>

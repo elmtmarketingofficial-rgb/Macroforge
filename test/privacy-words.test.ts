@@ -29,7 +29,12 @@ describe('no font request goes to Google (item 7)', () => {
   it('every font file the stylesheet names is in the repo, and both pages load the stylesheet', () => {
     const css = read('src/fonts.css');
     const files = [...css.matchAll(/url\('\.\/(fonts\/[^']+)'\)/g)].map((m) => m[1]);
-    expect(files).toHaveLength(20);
+    // the subsets Google's request served: latin, latin-ext and vietnamese for
+    // each weight, plus cyrillic, cyrillic-ext and greek for JetBrains Mono
+    expect(files).toHaveLength(1 * 3 + 5 * 3 + 4 * 6);
+    for (const sub of ['latin', 'latin-ext', 'vietnamese']) for (const f of ['anton', 'archivo', 'jetbrains-mono'])
+      expect(files).toContain(`fonts/${f}-${sub}-400-normal.woff2`);
+    for (const sub of ['cyrillic', 'cyrillic-ext', 'greek']) expect(files).toContain(`fonts/jetbrains-mono-${sub}-700-normal.woff2`);
     for (const f of files) expect(existsSync(join(root, 'src', f))).toBe(true);
     for (const fam of ["'Anton'", "'Archivo'", "'JetBrains Mono'"]) expect(css).toContain(`font-family: ${fam}`);
     expect(read('src/main.tsx')).toMatch(/import '\.\/fonts\.css';/);
@@ -55,7 +60,7 @@ describe('the app says what is true about where data goes (item 6)', () => {
   });
   it('the welcome step says who it is for and what leaves the device', () => {
     expect(app).toContain('For ages {MIN_AGE} and over.');
-    expect(app).toContain('What you log is kept on this device. Food search, photo scans and sync send data off it only when you use them.');
+    expect(app).toContain('What you log is kept on this device. Food search, scans, reminders and sync send data off it only when you use them, and the app counts visits without what you log.');
   });
   it('the photo screen says where the photo goes before it is sent', () => {
     const snap = read('src/core/PhotoSnap.jsx');

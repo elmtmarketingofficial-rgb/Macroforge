@@ -70,5 +70,6 @@ assumptions — don't stop and wait unless proceeding would be genuinely unsafe.
 If something's broken or you got it wrong, just say so and fix it.
 
 **Start by** reading `ROADMAP.md`, checking the live funnel
-(`/api/track?token=<ADMIN_TOKEN>&days=30`, token in `.secrets.local`), and
+(`GET /api/track?days=30` with the header `X-Admin-Token: <ADMIN_TOKEN>`, token
+in `.secrets.local`; never put the token in the URL), and
 telling me what you'd do next and why.

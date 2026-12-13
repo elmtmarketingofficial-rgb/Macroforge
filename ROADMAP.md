@@ -300,15 +300,17 @@ outside this file and need someone with edit rights on them:
    catalogue he can stand behind. Explicitly his call per the handoff; the
    engineering side owes him a one-page choice, not a recommendation.
    *Raised 9 Nov.*
-8. **How hard the under-13 refusal should be.** Since 12 Dec the targets
+8. ~~**How hard the under-13 refusal should be.**~~ **Ruled 12 Dec by the
+   engineering lead: refusing the calculator is enough, no hard stop.** The
+   privacy policy should describe it that way. The question as raised:
+   since 12 Dec the targets
    step refuses an age under 13 with "MacroForge is for ages 13 and over.",
    computes nothing and saves nothing, and the welcome step says "For ages 13
    and over". It blocks the calculator, not the person: "Skip" and "I know my
    numbers" still lead into the app. A hard stop (remember the answer on the
    device, refuse the app) is the stricter reading, but a typed age passes
    through "1" on its way to "19", so it would have to act on a tap, never on
-   the field. Ethan's call: it is the age policy the privacy policy will state.
-   *Raised 12 Dec.*
+   the field. *Raised 12 Dec.*
 9. **The `VAPID_SUBJECT` value in production.** The code's default became
    `mailto:ethan@macroforge.club` on 12 Dec, but production has its own
    `VAPID_SUBJECT` variable (name seen in `vercel env ls`; value not read), and
@@ -320,12 +322,16 @@ outside this file and need someone with edit rights on them:
    before that keep their `devices` hashes (IP and browser) and `last` until
    then, which for most is never. A one-off scrub of `mf:invites` would end
    it; it writes to production data, so it is Ethan's to approve. *Raised 12 Dec.*
-11. **A secret of its own for hashing addresses and signing unsubscribe
-   links.** Both use `ADMIN_TOKEN` today, and the admin screens send that
-   token in request URLs (`?token=`), which request logs keep. A new
-   variable (or moving the admin token into a header) would close it; a new
-   variable is Ethan's to set, and rotating `ADMIN_TOKEN` breaks every
-   unsubscribe link already sent. *Raised 12 Dec.*
+11. ~~**A secret of its own for hashing addresses and signing unsubscribe
+   links.**~~ **Resolved 12 Dec without a new variable** (the engineering
+   lead's brief):
+   - the admin screens send the token in an `X-Admin-Token` header;
+   - unsubscribe links and the photo limiter's address hash use keys derived
+     from `ADMIN_TOKEN` for that purpose alone (`api/_admin.js`).
+   Rotating `ADMIN_TOKEN` still breaks every unsubscribe link already sent.
+   The visitor-count salt in `api/track.js` is still the raw token on
+   purpose: changing it would double-count returning visitors in the 30-day
+   unique figure (PRIVACY-FIXES.md §11). *Raised 12 Dec.*
 
 ## Privacy fixes — 12 Dec 2026 (branch `fix/privacy-truth`)
 
@@ -340,6 +346,13 @@ merged and deployed: check `git log main` before saying so.
   this branch. The app offers its update whenever it comes to the
   foreground, so a copy older than that gets one sync error, then the
   update. (30 days is the engineer's default, not a measured figure.)
+- **The old `?token=` admin read.** The Developer screen sends the admin
+  token in an `X-Admin-Token` header. `api/track.js`, `api/report.js`,
+  `api/signup.js` and `api/feedback.js` still accept `?token=` from copies of
+  the app installed before the change (`legacyQuery` in their
+  `requireAdmin` calls, `api/_admin.js`). Remove it on the same timing as
+  `?code=`. `api/broadcast.js` already refuses it (no copy of the app calls
+  it): use the header, or the token in a POST body.
 - **Left for the hosted-connector branch** (its files): the Elite redeem
   record `mf:eliteredeemed:*` keeps the member's code hash after the synced
   copy is deleted, and `trainer.create` stores an unsalted hash of the

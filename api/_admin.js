@@ -19,8 +19,9 @@
 
    What it keys. Nothing uses the token itself as a key. Each use gets its
    own key, HMAC(ADMIN_TOKEN, "macroforge/<purpose>/v1"): "unsub" signs
-   unsubscribe links (api/_unsub.js), "iphash" hashes a keyless photo
-   scanner's address (api/photo.js). A key for one purpose says nothing about
+   unsubscribe links (api/_unsub.js), "iphash" hashes addresses for the
+   abuse counters (api/photo.js, api/_elite-core.js), "track" salts the
+   unique-visitor hash (api/track.js, since 13 Dec 2026). A key for one purpose says nothing about
    the token or about any other purpose's key. */
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 

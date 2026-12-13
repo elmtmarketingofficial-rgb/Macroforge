@@ -375,7 +375,13 @@ merged and deployed: check `git log main` before saying so.
   not found); `trainer.create` and
   every connector counter use a keyed hash of the address (`subkey('iphash')`
   and the day); and an Elite redeem answer that arrives after "Clear this
-  device" writes nothing back (`redeemElite` in `src/lib/elite.js`).
+  device" writes nothing back (`redeemElite` in `src/lib/elite.js`). A redeem
+  arriving after the synced copy was deleted is refused on the server, and one
+  racing the deletion is undone (re-review, 13 Dec; checked with a real delete
+  against the 985c8b2 control).
+- **Still true after deletion, and now said in the policy draft:** per-member
+  allowance counters (redeem, lookup and assistant tries a day) are keyed by
+  the hash of the sync code and expire within 2 days of the deletion.
 
 **Merged with `feat/hosted-connector` on 13 Dec 2026** (branch
 `release/connector-privacy`). That branch's own open question, numbered 8
@@ -631,7 +637,27 @@ chat only.
   `npm run compile:week` (a test fails if the copy and the source differ).
   Foods the member never wants always apply; a saved week's items count
   toward the assistant's 60 shopping items a day. Built on the same branch; not deployed.
-- **Not decided:** see Open questions 8.
+- **Security review, 13 Dec 2026 (three rounds, independent reviewer):** one
+  high (pairing-code phishing), two medium (a phone approval replacing an
+  existing link; the day's registration cap) and five low findings, all
+  closed on `release/connector-privacy` at 21c1fbf, each replayed as an attack
+  that works on 985c8b2 and fails on the release. Programs on the member's own
+  computer (loopback-only redirect URIs, e.g. Claude Code) are exempt from the
+  day's registration cap, at 20 an hour per address or /48. Error redirects
+  from `/oauth/authorize` go only to the known callbacks or loopback, after a
+  sign-in (stricter than first briefed; accepted by the engineering lead).
+  Vercel replaced forged `x-vercel-ip-*` headers on its own geolocation
+  example; check once more on macroforge.club at deploy.
+- **Accepted for now:** reconnecting the same app by phone adds a second
+  assistant rather than replacing the first (the price of the M1 fix; the
+  member removes the old one, and the cap of 3 holds).
+- **Follow-up, not in this release:** assistant changes send a push notice
+  only to devices with Elite on (`pushWant` in `App.jsx`); with assistants
+  free for every member, the notice should follow the assistant rule.
+- **Privacy policy:** the release changes 7 lines of `public/privacy.html`
+  (plus one on allowance counters). Waiting for Ethan's word on the exact
+  text before it goes live.
+- **Settled:** the demo account, deploy and application (Open question 13).
 
 ---
 

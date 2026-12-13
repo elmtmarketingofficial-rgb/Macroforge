@@ -11,7 +11,7 @@
    first food logged, first week planned. Broken down by traffic source. */
 import { createHash } from 'node:crypto';
 import { configured, redis } from './_store.js';
-import { requireAdmin } from './_admin.js';
+import { requireAdmin, subkey } from './_admin.js';
 
 /* Only these are recorded; anything else is dropped. Order is funnel order. */
 export const EVENTS = [
@@ -43,15 +43,13 @@ const cleanSource = (src) => {
    hashed here so what's stored is opaque even to us, and it stays stable across
    days so a returning visitor isn't counted twice. */
 const visitorHash = (req, did) => {
-  /* Still the raw ADMIN_TOKEN, not a derived key (api/_admin.js), on purpose:
-     the 30-day unique count is a union of the daily counts (PFCOUNT over the
-     days, below), so any change to this salt counts every returning visitor
-     twice in every window that spans the change. Rotating ADMIN_TOKEN
-     restarts the figure anyway (api/_admin.js recommends rotating at the
-     deploy that moves it out of URLs); if that happens, switch this to
-     subkey('track', process.env.ADMIN_TOKEN) in the same deploy so the
-     figure restarts once, not twice. */
-  const salt = process.env.ADMIN_TOKEN || 'macroforge';
+  /* A key derived from ADMIN_TOKEN for this purpose only (api/_admin.js), not
+     the token itself. Switched on 13 Dec 2026 in the same deploy that rotates
+     ADMIN_TOKEN, so the unique-visitor figure restarts once, not twice. Any
+     later change to this salt counts every returning visitor twice in every
+     30-day window that spans it (the 30-day count is a union of the daily
+     counts, PFCOUNT over the days, below): leave it alone. */
+  const salt = subkey('track', process.env.ADMIN_TOKEN) || 'macroforge';
   if (did) return createHash('sha256').update(`d|${did}|${salt}`).digest('hex').slice(0, 16);
   const ip = String(req?.headers['x-forwarded-for'] || '').split(',')[0].trim();
   const ua = String(req?.headers['user-agent'] || '');

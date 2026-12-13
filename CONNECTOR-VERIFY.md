@@ -245,10 +245,13 @@ was fixed, except those listed under accepted residual risks.
   `vite build`. A planner change deployed without running the tests would
   leave the server on the old planner. (Saves would then be refused, not
   wrong, because the digest would differ.)
-- **`https://claude.com/...` callbacks:** not recognised by exact URL. Only
-  claude.ai's was verified. If Claude registers with a claude.com callback, it
-  gets the 20-an-hour limit and the day's cap, not the known-callback ones.
-  Anthropic's help pages did not say, on 13 Dec 2026.
+- **`https://claude.com/...` callbacks:** not recognised by exact URL. Claude's
+  connector docs (claude.com/docs/connectors/building/authentication, read
+  13 Dec 2026) say the hosted Claude apps use exactly
+  `https://claude.ai/api/mcp/auth_callback`, which is recognised, and Claude
+  Code a loopback redirect on any port, which since 21c1fbf is exempt from the
+  day's cap. An older help article said the callback "may" move to claude.com;
+  if it does, add it to `KNOWN_CALLBACKS`.
 - **Vercel's place headers:** on MacroForge's own deployment, whether Vercel
   overwrites an `x-vercel-ip-city` or `x-vercel-ip-country` header a client
   sends itself was not checked here (forged values were replaced on Vercel's

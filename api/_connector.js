@@ -703,7 +703,9 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
         const { pairHash, pairExp, place, ...rest } = cur;
         const tz = typeof body.tz === 'string' ? body.tz.slice(0, 64) : null;
         await redis('SET', KEYS.oauthRequest(found.tHash), JSON.stringify({ ...rest, status: 'confirm', confirmHash: sha(`confirm|${number}`), approval: { h, scopes, tz } }), 'EX', Math.max(1, rest.exp - nowS()));
-        return R(200, { ok: true, confirm: number, expiresAt: new Date(rest.exp * 1000).toISOString() });
+        // where the number may be typed: this connector's own connect page, whatever
+        // address the app asking was opened on (an older install can be on another)
+        return R(200, { ok: true, confirm: number, expiresAt: new Date(rest.exp * 1000).toISOString(), connectAt: `${new URL(ORIGIN).host}/connect` });
       } catch (err) {
         await undo(found.tHash, null);
         throw err;

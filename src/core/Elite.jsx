@@ -290,8 +290,10 @@ function Steps({ title, steps, note }) {
   );
 }
 
-/* the connect page lives on this app's own address (macroforge.club/connect in production) */
-const connectAddress = () => { try { return `${window.location.host}/connect`; } catch { return 'macroforge.club/connect'; } };
+/* the connect page lives on the connector's own address, which the server names when
+   the phone approves (macroforge.club/connect in production). Not this app's own
+   address: an older install can be open on another one (13 Dec 2026). */
+const connectAddress = (fromServer) => (typeof fromServer === 'string' && /^[a-z0-9.-]+(:\d+)?\/connect$/i.test(fromServer) ? fromServer : 'macroforge.club/connect');
 
 /* a connection started on another device: its page shows an eight-character code */
 function PairApprove({ syncCode, onDone }) {
@@ -302,6 +304,7 @@ function PairApprove({ syncCode, onDone }) {
   const [err, setErr] = useState('');
   const [done, setDone] = useState('');
   const [confirmNumber, setConfirmNumber] = useState(''); // shown after Approve, for the connect page
+  const [connectAt, setConnectAt] = useState(''); // where that page is, as the server says
   const toggle = (id) => setScopes((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
   const reset = () => { setFound(null); setScopes([]); setPairCode(''); setErr(''); };
   const lookup = async () => {
@@ -321,6 +324,7 @@ function PairApprove({ syncCode, onDone }) {
     reset();
     // nothing is connected yet: it connects once this number is typed on the connect page
     setConfirmNumber(String(r.confirm || ''));
+    setConnectAt(typeof r.connectAt === 'string' ? r.connectAt : '');
     await onDone();
   };
   const deny = async () => {
@@ -341,7 +345,7 @@ function PairApprove({ syncCode, onDone }) {
           <div className="text-sm" style={{ color: T.text, fontWeight: 700 }}>Almost done: nothing is connected yet.</div>
           <Note style={{ marginTop: 6, color: T.text }}>Type this on the connect page you opened. Never read it out or send it to anyone.</Note>
           <div data-confirm-number style={{ ...mono, fontSize: 30, fontWeight: 700, letterSpacing: '0.18em', color: T.lime, textAlign: 'center', margin: '12px 0' }}>{confirmNumber}</div>
-          <Note style={{ color: T.text }} data-connect-address>Type it only on a page whose address bar shows {connectAddress()}: a page anywhere else isn’t MacroForge’s, whatever it looks like.</Note>
+          <Note style={{ color: T.text }} data-connect-address>Type it only on a page whose address bar shows {connectAddress(connectAt)}: a page anywhere else isn’t MacroForge’s, whatever it looks like.</Note>
           <Note style={{ marginTop: 6 }}>If anyone asks you for this number, don’t give it: whoever types it gets what you ticked. Without it, nothing connects.</Note>
           <div className="mt-3"><SmallBtn onClick={() => setConfirmNumber('')}>Done</SmallBtn></div>
         </div>

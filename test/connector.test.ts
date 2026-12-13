@@ -633,6 +633,8 @@ describe('pairing: the page shows a code, the app approves it', () => {
     const ok = await t.act('member.pairApprove', { code: MEMBER, pairCode: pair.body.code, scopes: ['see_food'], tz: 'America/Chicago' });
     expect(ok.status).toBe(200);
     expect(ok.body.confirm).toMatch(/^\d{6}$/);
+    // the phone names the connector's own connect page, not the address the app is open on
+    expect(ok.body.connectAt).toBe('macroforge.club/connect');
     expect((await t.act('member.pairApprove', { code: MEMBER, pairCode: pair.body.code, scopes: ['see_food'] })).status).toBe(404); // spent
     // approved, yet nothing is connected and the page is not sent on: it is asked for the number
     expect((await t.act('member.status', { code: MEMBER })).body.agents).toEqual([]);

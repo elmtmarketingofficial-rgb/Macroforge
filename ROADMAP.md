@@ -336,7 +336,26 @@ Decided defaults (change them by saying so):
   real prices from your own store, sending the list to a store or delivery
   app, importing a recipe from a link or photo, cooking for a household.
 
-Status 12 Dec: being built on a branch; not live.
+Status 12 Dec: **live on macroforge.club** (main `d4ebbe0`). The Plan tab
+opens with "Plan my week for me"; "Plan from what I have" is the old
+generator, kept. First run offers "Build my first week" after the targets.
+43 recipes, 64 foods, prices for all 64 (16 BLS November 2026 averages, 22
+USDA ERS 2023 figures, 26 marked estimates). Checks and what was not checked
+are in `WEEK-VERIFY.md`. Testers have not been told (`TESTER-NOTES.md`).
+
+Smaller defaults the build chose, where nothing above settled it (change any
+by saying so):
+- A budget never costs the targets: the week stays near the day's calories
+  and protein and the app shows the overage instead. Measured at 150 g
+  protein a day: about $128–132 against $100, about $98–100 once "I already
+  have the basics" is ticked.
+- The first list includes cupboard basics (oil, butter, honey, peanut butter,
+  spices: about $25–36 of a week) until the person ticks that they have them.
+- A week starts today, not next Monday.
+- "Plant-forward" means no meat or fish; eggs and dairy stay.
+- Budget buttons: no budget (the default), $75, $100, $125, $150, or any amount.
+- Every shopping list is now grouped by aisle, including rows added by hand,
+  by a trainer or by an assistant (their category is unchanged).
 
 ---
 

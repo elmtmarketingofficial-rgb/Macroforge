@@ -14,6 +14,14 @@ when a broadcast goes out and record that send below.*
 - **Two new rows in Settings** (7 Dec): "Elite" (enter an Elite code) and
   "I'm a personal trainer" (a free trainer account). Elite is invite-only
   for now; whether and how to tell testers about it is Ethan's call.
+- **"Plan my week for me"** (12 Dec). The Plan tab's main button. Four quick
+  questions (budget, what matters, foods you never want, your kitchen), then
+  seven days of meals with recipe cards, a Swap button on every meal, and one
+  shopping list by aisle with an "about $X" total from US average prices.
+  Free. Anything already in the pantry is left off the list. The old
+  generator is still there as "Plan from what I have".
+- **The shopping list is sorted by aisle** (12 Dec): produce, meat, dairy and
+  so on, in store order.
 
 ---
 
@@ -25,6 +33,8 @@ wonders whether it was forgotten:
 - Photo requests now draw on a per-invite daily allowance (30/day) instead of a
   per-IP limit — invisible unless someone is hammering it
 - Broadcast emails got a proper designed template
+- A pop-up opened from far down a long Plan tab (the generator, for one)
+  appeared off screen; it now opens in view (12 Dec)
 - Afterload consent checkbox on signup — only appears for *new* signups; the
   existing testers predate it and cannot be sent shop content until they opt in
   themselves. Winning that consent needs its own email later, and only once

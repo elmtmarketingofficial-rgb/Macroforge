@@ -215,8 +215,10 @@ questions.
 3. **Email consent is split and cannot be merged.** Everyone who signed up
    consented to MacroForge beta mail. Only people who ticked the Afterload box
    consented to shop mail. This is enforced in the broadcast endpoint
-   (`api/broadcast.js:120-124` filters on `afterload === true`), not left to
-   judgement. **The two existing testers signed up before the checkbox existed,
+   (`listSignups` in `api/broadcast.js` filters on `afterload === true`), not left to
+   judgement. Since 12 Dec 2026 every invite and broadcast carries an
+   unsubscribe link (and one-click headers); using it deletes the signup and
+   its Afterload consent together. **The two existing testers signed up before the checkbox existed,
    so they have no shop consent and cannot be sent shop content** — winning it
    back requires a MacroForge-flavoured email *asking* them to opt in, never
    shop content sent presumptively.
@@ -298,6 +300,50 @@ outside this file and need someone with edit rights on them:
    catalogue he can stand behind. Explicitly his call per the handoff; the
    engineering side owes him a one-page choice, not a recommendation.
    *Raised 9 Nov.*
+8. **How hard the under-13 refusal should be.** Since 12 Dec the targets
+   step refuses an age under 13 with "MacroForge is for ages 13 and over.",
+   computes nothing and saves nothing, and the welcome step says "For ages 13
+   and over". It blocks the calculator, not the person: "Skip" and "I know my
+   numbers" still lead into the app. A hard stop (remember the answer on the
+   device, refuse the app) is the stricter reading, but a typed age passes
+   through "1" on its way to "19", so it would have to act on a tap, never on
+   the field. Ethan's call: it is the age policy the privacy policy will state.
+   *Raised 12 Dec.*
+9. **The `VAPID_SUBJECT` value in production.** The code's default became
+   `mailto:ethan@macroforge.club` on 12 Dec, but production has its own
+   `VAPID_SUBJECT` variable (name seen in `vercel env ls`; value not read), and
+   that is what production uses. If it names any non-MacroForge mailbox, it
+   needs changing in Vercel. Ethan's; env values are his. *Raised 12 Dec.*
+10. **Scrubbing device fingerprints from old invite records.** Since 12 Dec
+   `api/invite.js` stores no device hashes and strips them from a record
+   when its key is next used, or when its owner unsubscribes. Records from
+   before that keep their `devices` hashes (IP and browser) and `last` until
+   then, which for most is never. A one-off scrub of `mf:invites` would end
+   it; it writes to production data, so it is Ethan's to approve. *Raised 12 Dec.*
+11. **A secret of its own for hashing addresses and signing unsubscribe
+   links.** Both use `ADMIN_TOKEN` today, and the admin screens send that
+   token in request URLs (`?token=`), which request logs keep. A new
+   variable (or moving the admin token into a header) would close it; a new
+   variable is Ethan's to set, and rotating `ADMIN_TOKEN` breaks every
+   unsubscribe link already sent. *Raised 12 Dec.*
+
+## Privacy fixes — 12 Dec 2026 (branch `fix/privacy-truth`)
+
+Made so a first privacy policy can be true. Each fix, with its evidence and
+what was not checked, is in `PRIVACY-FIXES.md`. Live only once that branch is
+merged and deployed: check `git log main` before saying so.
+
+- **The old `?code=` sync pull.** Pulls now send the sync code in an
+  `X-Sync-Code` header; `api/sync.js` still accepts `?code=` for copies of the
+  app cached before the change. Remove that fallback (`pullCodeOf` in
+  `api/_sync-core.js`) no sooner than 30 days after the deploy that carries
+  this branch. The app offers its update whenever it comes to the
+  foreground, so a copy older than that gets one sync error, then the
+  update. (30 days is the engineer's default, not a measured figure.)
+- **Left for the hosted-connector branch** (its files): the Elite redeem
+  record `mf:eliteredeemed:*` keeps the member's code hash after the synced
+  copy is deleted, and `trainer.create` stores an unsalted hash of the
+  caller's address for two days. Both are in `api/_elite-core.js`.
 
 ## "Plan my week for me" — decided 12 Dec 2026
 
@@ -430,8 +476,9 @@ are in production; the record of how each rule was checked is
 - **Defaults the engineer chose, Ethan's to change:** both new Settings rows
   show to everyone; deleting the synced copy also ends Elite and every
   trainer link; trainer targets under 1,200 kcal are refused; the chat's
-  privacy note names Anthropic; "Clear all data" also removes a trainer
-  account from the device; limits of 3 trainers per member, 200 clients per
+  privacy note names Anthropic; "Clear all data" (renamed "Clear this device"
+  12 Dec, when it began leaving sync first so the synced copy survives) also
+  removes a trainer account from the device; limits of 3 trainers per member, 200 clients per
   trainer, 60 trainer changes per client per day.
 **Round 2, live 7 Dec 2026 (main cb7e69a), after Ethan said "Build the rest
 out":**

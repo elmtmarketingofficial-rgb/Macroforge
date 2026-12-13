@@ -88,8 +88,15 @@ Practical consequences for marketing:
 
 ## Measurement: what you can see
 
-Analytics are built in and privacy-preserving — no cookies, no third-party scripts, no personal
-data, which keeps the "we don't harvest you" claim honest. Settings → Developer shows a 30-day
+Analytics are built in and use no cookies. The funnel below (`api/track.js`) keeps counts, not
+people. Vercel Web Analytics also runs, from the site's own domain, and since 12 Dec 2026 it is
+handed each page's address without its query string or fragment (`utm_*` tags kept), so an
+invite key or token in a link never reaches it. *Corrected 12 Dec 2026:* this said "no
+third-party scripts", but until that day every page fetched its fonts from Google's servers,
+which handed Google each visitor's address; the fonts are self-hosted now. What does leave the
+device, and only when used: food search and barcodes go from the browser to Open Food Facts,
+photo scans go through `/api/photo` to Anthropic, reminders and sync go to MacroForge's own
+server. See `PRIVACY-FIXES.md`. Settings → Developer shows a 30-day
 funnel: **saw the landing page → signed up → opened the app → logged food → generated a week**,
 each step showing conversion from the step above, plus unique visitors, installs and first scans,
 broken down by traffic source.

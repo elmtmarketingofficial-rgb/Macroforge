@@ -272,7 +272,8 @@ function MacroBar({ k, value, goal, compact }) {
       <div className="flex items-center justify-between mb-1.5">
         <div className="flex items-center gap-1.5"><m.Icon size={13} style={{ color: m.color }} /><span className="text-xs" style={{ color: T.text, fontWeight: 600 }}>{m.label}</span></div>
         <div style={{ ...mono, fontSize: 12, color: T.muted }}>
-          <span style={{ color: T.text }}>{round(value)}</span>{goal > 0 && <span style={{ color: T.faint }}> / {round(goal)}g</span>}
+          {/* compact bars sit three across: whole grams, so "156.5 / 150g" does not wrap */}
+          <span style={{ color: T.text }}>{compact ? Math.round(num(value)) : round(value)}</span>{goal > 0 && <span style={{ color: T.faint }}> / {compact ? Math.round(num(goal)) : round(goal)}g</span>}
         </div>
       </div>
       <div className="rounded-full overflow-hidden" style={{ height: compact ? 6 : 7, background: T.panel2 }}>
@@ -1045,7 +1046,7 @@ function PlanView({ settings, setSettings, plan, setPlan, groceries, setGrocerie
                 {es.map((e) => (
                   <div key={e.id} className="flex items-center gap-2 mt-1.5">
                     {libOf(e) ? (
-                      <button onClick={() => setCardFor({ lib: libOf(e), scale: num(e.servings) || 1 })} className="flex-1 min-w-0 text-sm truncate text-left" style={{ fontWeight: 600, color: T.text }} title="Open the recipe">🍳 {e.name} <span style={{ color: T.lime, fontSize: 11 }}>recipe</span></button>
+                      <button onClick={() => setCardFor({ lib: libOf(e), scale: num(e.servings) || 1 })} className="flex-1 min-w-0 text-sm line-clamp-2 text-left" style={{ fontWeight: 600, color: T.text, lineHeight: 1.3 }} title="Open the recipe">🍳 {e.name} <span style={{ color: T.lime, fontSize: 11 }}>recipe</span></button>
                     ) : (
                       <div className="flex-1 min-w-0 text-sm truncate" style={{ fontWeight: 600 }}>{e.refType === 'recipe' ? '🍳 ' : ''}{e.name}</div>
                     )}

@@ -305,7 +305,7 @@ export function WeekPlanner({ open, onClose, settings, setSettings, goals, meals
                           <div className="flex items-center gap-2">
                             <button onClick={() => setOpenCard(openCard === i ? null : i)} className="flex-1 min-w-0 text-left" disabled={!m.recipeId}>
                               <div className="text-xs" style={{ color: T.faint }}>{slotLabel(m.slot)}</div>
-                              <div className="text-sm truncate" style={{ fontWeight: 600, color: m.recipeId ? T.text : T.faint }}>
+                              <div className="text-sm line-clamp-2" style={{ fontWeight: 600, color: m.recipeId ? T.text : T.faint, lineHeight: 1.3 }}>
                                 {m.recipeId ? <>{m.emoji} {m.name}</> : 'Nothing fits this meal'}
                                 {m.recipeId && m.scale !== 1 && <span style={{ ...mono, fontSize: 11, color: T.faint, fontWeight: 500 }}> ×{m.scale}</span>}
                               </div>

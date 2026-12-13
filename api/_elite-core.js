@@ -783,9 +783,18 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       // assistantsNeedElite: whether the app should offer AI assistants without Elite (the one switch above)
       return R(200, { elite: eliteView(rec), links: await memberLinkView(await linksOfMember(h)), agents: (await agentsOfMember(h)).map(agentView), assistantsNeedElite: needElite });
     },
+    /* Elite goes on a synced copy. A device without sync sends a code it has
+       just made, with newSync (redeemElite in src/lib/elite.js): it turns sync
+       on only once a code works, so a wrong code never switches sync on. Any
+       other sync code must have a synced copy here, so a redeem that arrives
+       after that copy was deleted writes nothing; and one whose copy is
+       deleted while it runs is undone, as the deletion's own sweep would
+       (re-review of 13 Dec). */
     async 'member.redeem'(body) {
       const h = memberKeyOf(body);
       if (!h) return R(400, { error: 'Turn on device sync first — Elite is tied to your sync code.' });
+      const hadCopy = await synced(h);
+      if (!hadCopy && body.newSync !== true) return R(409, { error: 'MacroForge has no synced copy for this sync code (it may have been deleted on another device), so Elite can’t go on it. Your Elite code wasn’t used.', reason: 'sync' });
       if (!(await hit(KEYS.quota('redeem', h, day()), 10))) return R(429, { error: 'Too many tries today — try again tomorrow.' });
       const ec = normEliteCode(body.eliteCode);
       if (!ec) return R(400, { error: 'That doesn’t look like an Elite code — it looks like EL-ABCD-EFGH-JKMN.' });
@@ -807,6 +816,12 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       await redis('SET', KEYS.eliteRedeemed(s), JSON.stringify({ h, at: iso(), minted: minted.minted || null, days: minted.days || null }));
       // so deleting the synced copy finds this record (forgetRedeemer), even for a code minted before the set existed
       await redis('SADD', KEYS.eliteCodes, s);
+      // the copy was deleted while this ran: leave what the deletion would have (no Elite record, the code's record naming no one)
+      if (hadCopy && !(await synced(h))) {
+        await redis('DEL', KEYS.elite(h));
+        await forgetRedeemer(h);
+        return R(409, { error: 'Your synced copy was deleted just as this code was used, so Elite wasn’t kept.', reason: 'sync' });
+      }
       return R(200, { elite: eliteView(rec) });
     },
     async 'member.lookupTrainer'(body) {

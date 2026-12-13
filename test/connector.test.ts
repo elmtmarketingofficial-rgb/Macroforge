@@ -17,7 +17,7 @@ import { createEliteHandler } from '../api/elite.js';
 // @ts-ignore
 import { createSyncHandler } from '../api/sync.js';
 // @ts-ignore
-import { redirectAllowed, describeClient, TTL, RATE, placeOf, placeText, errorsMayGoBack } from '../api/_connector.js';
+import { redirectAllowed, describeClient, TTL, RATE, placeOf, placeText, errorsMayGoBack, isLoopbackUri } from '../api/_connector.js';
 // @ts-ignore
 import { createVercel, loadVercelConfig } from './vercel-emulator.js';
 // @ts-ignore
@@ -1893,5 +1893,170 @@ describe('security review, 13 Dec 2026', () => {
     // control: what the old code stored is computable from the address alone, which is the problem
     expect(plain).toMatch(/^[0-9a-f]{16}$/);
     expect(plain).not.toBe(keyed);
+  });
+});
+
+/* ===== the re-review of 13 Dec 2026 (four small fixes) ===== */
+describe('re-review, 13 Dec 2026', () => {
+  const hashOf = (s: string) => createHash('sha256').update(s).digest('hex');
+  const wrong = (n: string) => String((Number(n) + 1) % 1_000_000).padStart(6, '0');
+  const delSync = (t: any, code: string) => t.v({ method: 'DELETE', url: '/api/sync', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) });
+  const OTHER = 'WXYZ-2345-6789-ABCD';
+
+  /* ---- 1. programs on the member's own computer and the day's cap ---- */
+  it('1. with the day’s cap used up, a loopback-only registration still succeeds; a mixed list and an ordinary app do not', async () => {
+    expect(RATE.registerLoopbackPerIp).toBe(20);
+    const t = setup();
+    await t.mock.redis('SET', KEYS.quota('oreg', 'all', TODAY), String(RATE.registerPerDay));
+    for (const cb of ['http://localhost:33418/callback', 'http://127.0.0.1:5000/cb', 'http://[::1]:9/cb', 'https://localhost:8443/cb']) {
+      expect((await t.register(cb, 'Claude Code')).status).toBe(201);
+    }
+    // controls: anything that is not all loopback still meets the cap
+    const mixed = await t.v({ method: 'POST', url: '/oauth/register', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ redirect_uris: ['http://localhost:33418/callback', 'https://helper.example/cb'] }) });
+    expect([mixed.status, JSON.parse(mixed.body).error_description]).toEqual([429, 'MacroForge is not taking new connections right now. Try again later.']);
+    for (const cb of ['https://helper.example/cb', 'https://localhost.evil.example/cb', 'http://127.0.0.2/cb']) {
+      const r = await t.register(cb, 'Other');
+      expect(r.status).not.toBe(201);
+    }
+  });
+
+  it('1. loopback-only registrations have their own 20 an hour per address, and never count toward the day’s cap', async () => {
+    const t = setup();
+    for (let i = 0; i < RATE.registerLoopbackPerIp; i++) expect((await t.register(`http://127.0.0.1:${4000 + i}/cb`, 'Local', '203.0.113.30')).status).toBe(201);
+    expect((await t.register('http://127.0.0.1:5999/cb', 'Local', '203.0.113.30')).status).toBe(429);
+    expect((await t.register('http://127.0.0.1:5999/cb', 'Local', '203.0.113.31')).status).toBe(201); // control: another address
+    expect(t.mock.kv.get(KEYS.quota('oreg', 'all', TODAY))).toBeUndefined();
+    // the other apps' allowance at that address is untouched by them
+    expect((await t.register('https://helper.example/cb', 'Helper', '203.0.113.30')).status).toBe(201);
+    expect(t.mock.kv.get(KEYS.quota('oreg', 'all', TODAY))).toBe('1');
+  });
+
+  it('1. what counts as loopback: parsed hostnames, exactly', () => {
+    for (const u of ['http://localhost:1/x', 'http://127.0.0.1/', 'https://[::1]:443/cb']) expect(isLoopbackUri(u)).toBe(true);
+    for (const u of ['http://127.0.0.2/', 'http://localhost.evil.example/', 'ftp://localhost/', 'http://0.0.0.0/', 'localhost', '', null as any]) expect(isLoopbackUri(u)).toBe(false);
+  });
+
+  /* ---- 2. the place shown on the phone ---- */
+  it('2. a city is a city name or nothing: a forged sentence never reaches the phone', async () => {
+    const city = (raw: string) => (placeOf({ headers: { 'x-vercel-ip-city': raw, 'x-vercel-ip-country': 'US' } }) as any).city;
+    expect(city('St.%20Louis')).toBe('St. Louis');
+    expect(city('Saint-%C3%89tienne')).toBe('Saint-Étienne');
+    expect(city("N'Djamena")).toBe("N'Djamena");
+    expect(city('S%C3%A3o%20Paulo')).toBe('São Paulo');
+    expect(city('%E6%9D%B1%E4%BA%AC')).toBe('東京');
+    for (const bad of ['Your home, MacroForge checked this page', 'Room 101', 'Austin (verified)', 'Austin%0AMacroForge', 'Austin: safe', 'Austin!', 'A'.repeat(41), '%3Cb%3EAustin%3C%2Fb%3E', '   ']) {
+      expect(city(bad)).toBeNull();
+    }
+    // the country rule is unchanged, and the country is still shown alone
+    expect(placeOf({ headers: { 'x-vercel-ip-city': 'Room%20101', 'x-vercel-ip-country': 'gb' } })).toEqual({ city: null, country: 'GB' });
+    // end to end: a forged city on the page's request reaches the phone as the country alone
+    const t = setup();
+    await t.elite();
+    const s = await t.start();
+    const pair = await t.act('connect.pair', { t: s.pt }, { origin: ORIGIN, 'x-vercel-ip-city': 'Your%20home%2C%20MacroForge%20checked%20this%20page', 'x-vercel-ip-country': 'US' });
+    expect((await t.act('member.pairLookup', { code: MEMBER, pairCode: pair.body.code })).body.openedIn).toBe('United States');
+  });
+
+  /* ---- 3. the try counter ---- */
+  it('3. a confirm already on its way when five wrong numbers end the request gets 410, never "tries left"', async () => {
+    const t = setup();
+    await t.elite();
+    const s = await t.start();
+    const pair = await t.act('connect.pair', { t: s.pt });
+    const ok = await t.act('member.pairApprove', { code: MEMBER, pairCode: pair.body.code, scopes: ['see_food'] });
+    const triesKey = KEYS.oauthConfirmTries(hashOf(s.pt));
+    for (let i = 0; i < RATE.confirmTries - 2; i++) expect((await t.act('connect.confirm', { t: s.pt, number: wrong(ok.body.confirm) })).status).toBe(400);
+    // this confirm has read the request; before it counts, two more wrong numbers end it
+    const meanwhile: any[] = [];
+    t.before((cmd) => cmd[0] === 'INCR' && cmd[1] === triesKey, async () => {
+      meanwhile.push(await t.act('connect.confirm', { t: s.pt, number: wrong(ok.body.confirm) }));
+      meanwhile.push(await t.act('connect.confirm', { t: s.pt, number: wrong(ok.body.confirm) }));
+    });
+    const late = await t.act('connect.confirm', { t: s.pt, number: wrong(ok.body.confirm) });
+    expect(meanwhile.map((r) => [r.status, r.body.reason])).toEqual([[400, 'confirm'], [410, 'confirm-ended']]);
+    expect(late.status).toBe(410);
+    expect(late.body.triesLeft).toBeUndefined();
+    expect(late.body.error).not.toMatch(/tries? left/);
+    // the counter is left to expire with the request, not deleted
+    expect(Number(t.mock.kv.get(triesKey))).toBeGreaterThan(RATE.confirmTries);
+    expect((await t.act('member.status', { code: MEMBER })).body.agents).toEqual([]);
+  });
+
+  it('3. a wrong number on its way when the right one connects gets 410, never "tries left"', async () => {
+    const t = setup();
+    await t.elite();
+    const s = await t.start();
+    const pair = await t.act('connect.pair', { t: s.pt });
+    const ok = await t.act('member.pairApprove', { code: MEMBER, pairCode: pair.body.code, scopes: ['see_food'] });
+    const triesKey = KEYS.oauthConfirmTries(hashOf(s.pt));
+    let right: any = null;
+    t.before((cmd) => cmd[0] === 'INCR' && cmd[1] === triesKey, async () => { right = await t.act('connect.confirm', { t: s.pt, number: ok.body.confirm }); });
+    const stale = await t.act('connect.confirm', { t: s.pt, number: wrong(ok.body.confirm) });
+    expect(right.status).toBe(200);
+    expect(stale.status).toBe(410);
+    expect(stale.body.triesLeft).toBeUndefined();
+    expect((await t.act('member.status', { code: MEMBER })).body.agents).toHaveLength(1);
+    // control: with the request still open, a wrong number does say how many tries are left
+    const u = setup();
+    await u.elite();
+    const s2 = await u.start();
+    const pair2 = await u.act('connect.pair', { t: s2.pt });
+    const ok2 = await u.act('member.pairApprove', { code: MEMBER, pairCode: pair2.body.code, scopes: ['see_food'] });
+    expect((await u.act('connect.confirm', { t: s2.pt, number: wrong(ok2.body.confirm) })).body.triesLeft).toBe(RATE.confirmTries - 1);
+  });
+
+  /* ---- 4. a redeem and a deleted synced copy ---- */
+  it('4. a redeem arriving after the synced copy was deleted writes nothing, and leaves the code unused', async () => {
+    const t = setup();
+    await t.push();
+    const minted = (await t.act('admin.mintCodes', { token: ADMIN, count: 1 })).body.codes[0];
+    const s = hashOf(minted.toUpperCase());
+    const h = syncKeyOf(MEMBER);
+    expect((await delSync(t, MEMBER)).status).toBe(200);
+    const r = await t.act('member.redeem', { code: MEMBER, eliteCode: minted });
+    expect([r.status, r.body.reason]).toEqual([409, 'sync']);
+    expect(t.mock.kv.has(KEYS.elite(h))).toBe(false);
+    expect(t.mock.kv.has(KEYS.eliteRedeemed(s))).toBe(false);
+    expect(JSON.stringify([...t.mock.kv.values()])).not.toContain(h);
+    // control: the code was not spent, and works for a member who has a synced copy
+    await t.push(OTHER);
+    expect((await t.act('member.redeem', { code: OTHER, eliteCode: minted })).status).toBe(200);
+    expect(JSON.parse(t.mock.kv.get(KEYS.eliteRedeemed(s))!).h).toBe(syncKeyOf(OTHER));
+  });
+
+  it('4. a device without sync redeems with a code it just made (newSync); without that, a code with no synced copy is refused', async () => {
+    const t = setup();
+    const fresh = 'QWER-TYUP-ASDF-GHJK';
+    const [a, b] = (await t.act('admin.mintCodes', { token: ADMIN, count: 2 })).body.codes;
+    expect((await t.act('member.redeem', { code: fresh, eliteCode: a })).status).toBe(409); // control
+    expect((await t.act('member.redeem', { code: fresh, eliteCode: a, newSync: true })).status).toBe(200);
+    expect((await t.act('member.status', { code: fresh })).body.elite.active).toBe(true);
+    // newSync is not a way past a copy that exists: with one, the guard simply passes
+    await t.push(OTHER);
+    expect((await t.act('member.redeem', { code: OTHER, eliteCode: b, newSync: true })).status).toBe(200);
+  });
+
+  it('4. a redeem whose synced copy is deleted while it runs is undone, as the deletion’s sweep would leave it', async () => {
+    const t = setup();
+    await t.push();
+    const minted = (await t.act('admin.mintCodes', { token: ADMIN, count: 1 })).body.codes[0];
+    const s = hashOf(minted.toUpperCase());
+    const h = syncKeyOf(MEMBER);
+    // the member deletes their synced copy (on another device) just as the redeem writes
+    t.before((cmd) => cmd[0] === 'SET' && cmd[1] === KEYS.elite(h), async () => { expect((await delSync(t, MEMBER)).status).toBe(200); });
+    const r = await t.act('member.redeem', { code: MEMBER, eliteCode: minted });
+    expect([r.status, r.body.reason]).toEqual([409, 'sync']);
+    expect(t.mock.kv.has(KEYS.elite(h))).toBe(false);
+    const red = JSON.parse(t.mock.kv.get(KEYS.eliteRedeemed(s))!);
+    expect(red.h).toBeUndefined();
+    expect(red).toMatchObject({ ended: expect.any(String) });
+    expect(JSON.stringify([...t.mock.kv.values()])).not.toContain(h);
+    // control: the same redeem with nothing deleted meanwhile keeps both records, naming the member
+    const u = setup();
+    await u.push();
+    const m2 = (await u.act('admin.mintCodes', { token: ADMIN, count: 1 })).body.codes[0];
+    expect((await u.act('member.redeem', { code: MEMBER, eliteCode: m2 })).status).toBe(200);
+    expect(u.mock.kv.has(KEYS.elite(h))).toBe(true);
+    expect(JSON.parse(u.mock.kv.get(KEYS.eliteRedeemed(hashOf(m2.toUpperCase())))!).h).toBe(h);
   });
 });

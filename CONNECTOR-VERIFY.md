@@ -66,8 +66,8 @@ the 13 Dec run).
 
 | Check | Result |
 |---|---|
-| Root tests (`npx vitest run`) | **504 of 504 pass**, 25 files. Main: 316. |
-| — of which `test/connector.test.ts` | 107 tests: sign-in, `/mcp`, rate limits, pairing, review fixes, week tools, and the 13 Dec security review (each fix with a control) |
+| Root tests (`npx vitest run`) | **513 of 513 pass**, 25 files. Main: 316. |
+| — of which `test/connector.test.ts` | 116 tests: sign-in, `/mcp`, rate limits, pairing, review fixes, week tools, and the 13 Dec security review and re-review (each fix with a control) |
 | — of which `test/elite-redeem-race.test.ts` | 4 tests: an Elite answer arriving after the device was cleared writes nothing back, each with a control |
 | — of which `test/week-compiled.test.ts` | 6 tests: no drift, a control that an edit is caught, the same exports, the same results on 7 input cases |
 | mcp tests (`cd mcp && npx vitest run`) | **91 of 91 pass**, 7 files. Main: 82. |
@@ -132,6 +132,7 @@ file was restored.
 | Late-Cancel guard in the walk-through | 1 of 1 |
 | Security review of the release branch (13 Dec) | 25 of 25 |
 | Its follow-up review | 4 of 4 |
+| The re-review of the follow-up (13 Dec) | 9 of 9 |
 | Elite answer after "Clear this device", in the browser | 1 of 1 |
 
 **Measured numbers**
@@ -143,7 +144,7 @@ file was restored.
 
 ## Independent reviews
 
-Six adversarial reviews were run by separate agents. Every confirmed finding
+Seven adversarial reviews were run by separate agents. Every confirmed finding
 was fixed, except those listed under accepted residual risks.
 
 1. **Connector, first review:**
@@ -209,6 +210,23 @@ was fixed, except those listed under accepted residual risks.
      record. Only a member with an Elite record now does.
    - Also taken: the phone names the one address to type the number on, and
      turning a request down drops the place too.
+7. **Re-review of the follow-up (13 Dec 2026):** four small findings, fixed.
+   - With the day's cap used up, a program on the member's own computer
+     (Claude Code registers through DCR) was still refused. Registrations
+     whose return addresses are all loopback are now exempt from the cap,
+     with their own 20 an hour per address or /48.
+   - A forged city header would have reached the phone as written. A city is
+     now letters, marks, spaces and . ' - only, at most 40; anything else is
+     dropped and the country is shown alone.
+   - The confirmation try counter was deleted when a request ended, so a
+     confirm already on its way counted from 1 again and said "tries left".
+     It now expires with the request, and a wrong number on a request that
+     has ended gets "expired".
+   - A redeem arriving after the synced copy was deleted still wrote an Elite
+     record and a redeemed record naming the member. The server now refuses
+     a code with no synced copy (unless the app says it has just made the
+     code, as a device without sync does), and undoes a redeem whose copy is
+     deleted while it runs.
 
 ## Not checked
 
@@ -231,10 +249,12 @@ was fixed, except those listed under accepted residual risks.
   claude.ai's was verified. If Claude registers with a claude.com callback, it
   gets the 20-an-hour limit and the day's cap, not the known-callback ones.
   Anthropic's help pages did not say, on 13 Dec 2026.
-- **Vercel's place headers:** whether Vercel overwrites an
-  `x-vercel-ip-city` or `x-vercel-ip-country` header a client sends itself
-  was not checked. If it does not, a page could claim any place for the phone
-  to show. Check once on a preview deployment before launch.
+- **Vercel's place headers:** on MacroForge's own deployment, whether Vercel
+  overwrites an `x-vercel-ip-city` or `x-vercel-ip-country` header a client
+  sends itself was not checked here (forged values were replaced on Vercel's
+  own geolocation example, 13 Dec). A city is now accepted only as a name
+  (letters, marks, spaces and . ' -, at most 40), so a forged one cannot
+  carry punctuation or digits; a short sentence of plain words still could.
 - **ChatGPT's own screens:** they say "MCP" in places. Member-facing text here
   paraphrases them.
 - **Push notices:** an assistant's change notifies only devices with Elite on
@@ -244,10 +264,11 @@ was fixed, except those listed under accepted residual risks.
 ## Accepted residual risks
 
 - **Registration cap:** it can still be filled from about 42 addresses or
-  IPv6 /48s (20 an hour each). The effect is that programs other than Claude
-  and ChatGPT cannot register until 00:00 UTC; registrations to exactly
-  Claude's or ChatGPT's callback are never refused by it. Those are bounded
-  only per address (120 an hour per address or /48), so how much an attacker
+  IPv6 /48s (20 an hour each). The effect is that apps other than Claude,
+  ChatGPT and programs on the member's own computer cannot register until
+  00:00 UTC; registrations to exactly Claude's or ChatGPT's callback, or only
+  to loopback addresses, are never refused by it. Those are bounded only per
+  address (120 and 20 an hour per address or /48), so how much an attacker
   with many addresses can store in a day is bounded by their addresses, not by
   a global number. Each unused registration expires after a day.
 - **Per-address limits:** platforms that share outgoing addresses share these

@@ -73,14 +73,19 @@ export const TTL = {
      member connecting, so their limit stays where it was, 120 an hour, and
      they are never refused by the day's cap below. Filling that cap therefore
      cannot stop a real Claude or ChatGPT member connecting (review, M2).
-   - anything else, 20 an hour: a program on the member's own computer
-     registers once per attempt to connect, so 20 an hour covers retries and
-     several programs. At 20 an hour one address or /48 can fill at most 480
-     of the day's 20,000 (2.4%), so filling the cap takes about 42 of them. */
+   - only loopback addresses (localhost, 127.0.0.1 or [::1], any port, every
+     one of its redirect_uris): a program on the member's own computer, such
+     as Claude Code, which registers once per attempt to connect. 20 an hour
+     covers retries and several programs, and the day's cap never refuses
+     them either, so filling it cannot stop them (re-review of 13 Dec).
+   - anything else, 20 an hour. At 20 an hour one address or /48 can fill at
+     most 480 of the day's 20,000 (2.4%), so filling the cap takes about 42
+     of them. */
 export const RATE = {
   registerPerIp: 20, // an hour, every attempt that is not exactly a known callback, per IPv4 address or IPv6 /48
   registerKnownPerIp: 120, // an hour, registrations whose return addresses are exactly Claude's or ChatGPT's callback
-  registerPerDay: 20000, // across everyone, counting only registrations that pass validation and are not known callbacks; it bounds what a day of unused registrations can store
+  registerLoopbackPerIp: 20, // an hour, registrations whose return addresses are all loopback (a program on the member's own computer)
+  registerPerDay: 20000, // across everyone, counting only registrations that pass validation and are neither known callbacks nor loopback-only; it bounds what a day of unused registrations can store
   authorizePerIp: 60, // an hour
   pagePerIp: 120, // an hour: connect pages loaded (two for every authorization allowed above, for reloads)
   tokenPerIp: 3000, // an hour, every attempt
@@ -137,6 +142,7 @@ const PAGE_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 export const ipOf = (req) =>
   String((req.headers && req.headers['x-forwarded-for']) || (req.socket && req.socket.remoteAddress) || 'unknown').split(',')[0].trim();
 
+const CITY_RE = /^[\p{L}\p{M} .'-]{1,40}$/u;
 /** Roughly where a request came from, as Vercel's edge works it out from the
  *  address: the city (URL-encoded in its header) and the two-letter country.
  *  Read only for the connect page asking for a pairing code, kept only on that
@@ -148,7 +154,13 @@ export function placeOf(req) {
   let city = '';
   const rawCity = one(h['x-vercel-ip-city']);
   if (typeof rawCity === 'string' && rawCity) {
-    try { city = cleanText(decodeURIComponent(rawCity), 60); } catch { city = ''; }
+    /* a city name and nothing else: letters (any script, with their marks),
+       spaces, and . ' - (St. Louis, Saint-Étienne, N'Djamena), at most 40.
+       Vercel sets this header itself (it replaced forged ones in a test on
+       13 Dec); this is a second line, so a forged one that got through could
+       carry no digits and no punctuation beyond those. A short sentence of
+       plain words would still pass. */
+    try { const d = decodeURIComponent(rawCity).trim(); city = CITY_RE.test(d) ? d : ''; } catch { city = ''; }
   }
   const rawCountry = one(h['x-vercel-ip-country']);
   const country = typeof rawCountry === 'string' && /^[A-Za-z]{2}$/.test(rawCountry.trim()) ? rawCountry.trim().toUpperCase() : '';
@@ -184,7 +196,12 @@ export function redirectAllowed(uri) {
  *  and parsed hostnames, compared against literals. */
 export function errorsMayGoBack(uri) {
   if (typeof uri !== 'string') return false;
-  if (Object.prototype.hasOwnProperty.call(KNOWN_CALLBACKS, uri)) return true;
+  return Object.prototype.hasOwnProperty.call(KNOWN_CALLBACKS, uri) || isLoopbackUri(uri);
+}
+/** http(s) on this computer: a parsed hostname that is exactly localhost,
+ *  127.0.0.1 or [::1], any port. */
+export function isLoopbackUri(uri) {
+  if (typeof uri !== 'string') return false;
   let u;
   try { u = new URL(uri); } catch { return false; }
   return (u.protocol === 'http:' || u.protocol === 'https:') && LOOPBACK.has(u.hostname);
@@ -319,7 +336,10 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
     const uris = Array.isArray(m.redirect_uris) ? m.redirect_uris : null;
     // exactly Claude's or ChatGPT's callback, every one of them: whole strings, own keys only
     const known = !!uris && uris.length > 0 && uris.every((u) => typeof u === 'string' && Object.prototype.hasOwnProperty.call(KNOWN_CALLBACKS, u));
-    if (!(await limit(known ? 'oregk' : 'oreg', whoRegisters(ip), known ? RATE.registerKnownPerIp : RATE.registerPerIp))) {
+    // only addresses on the member's own computer, every one of them (a mixed list counts as anything else)
+    const loopback = !known && !!uris && uris.length > 0 && uris.every(isLoopbackUri);
+    const [kind, cap] = known ? ['oregk', RATE.registerKnownPerIp] : loopback ? ['oregl', RATE.registerLoopbackPerIp] : ['oreg', RATE.registerPerIp];
+    if (!(await limit(kind, whoRegisters(ip), cap))) {
       return send(res, 429, { error: 'too_many_requests', error_description: 'Too many registrations from here. Try again later.' }, NO_STORE);
     }
     const bad = (error, why) => send(res, 400, { error, error_description: why }, NO_STORE);
@@ -331,8 +351,8 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
     }
     const types = m.response_types === undefined ? ['code'] : m.response_types;
     if (!Array.isArray(types) || !types.every((t) => t === 'code')) return bad('invalid_client_metadata', 'Only response_type "code" is supported.');
-    // Claude's and ChatGPT's own registrations never count here, so nobody can use the day up on them
-    if (!known && !(await limit('oreg', 'all', RATE.registerPerDay, day()))) {
+    // Claude's and ChatGPT's own registrations, and programs on the member's own computer, never count here, so nobody can use the day up on them
+    if (!known && !loopback && !(await limit('oreg', 'all', RATE.registerPerDay, day()))) {
       return send(res, 429, { error: 'too_many_requests', error_description: 'MacroForge is not taking new connections right now. Try again later.' }, NO_STORE);
     }
     const id = `mfc_${randomBytes(16).toString('hex')}`;
@@ -613,17 +633,21 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
       const got = Buffer.from(sha(`confirm|${typed}`));
       const want = Buffer.from(rec.confirmHash);
       const right = typed.length === 6 && got.length === want.length && timingSafeEqual(got, want);
+      /* the counter is never deleted, only left to expire with the request:
+         a confirm already on its way then keeps counting, instead of starting
+         again at 1 after the request has ended (re-review of 13 Dec) */
       if (n > RATE.confirmTries || (!right && n >= RATE.confirmTries)) {
-        await redis('DEL', KEYS.oauthRequest(tHash), triesKey);
+        await redis('DEL', KEYS.oauthRequest(tHash));
         return R(410, { error: 'That number didn’t match, so this request has ended and nothing was connected. If you started it yourself, go back to your assistant and connect again.', reason: 'confirm-ended' });
       }
       if (!right) {
+        // ended meanwhile (confirmed, given up or cancelled): say so, not "tries left"
+        if (!(await requestOf(t))) return GONE;
         const left = RATE.confirmTries - n;
         return R(400, { error: `That isn’t the number your phone shows. ${left} ${left === 1 ? 'try' : 'tries'} left.`, reason: 'confirm', triesLeft: left });
       }
       // exactly one caller takes the request
       if (Number(await redis('DEL', KEYS.oauthRequest(tHash))) !== 1) return GONE;
-      await redis('DEL', triesKey);
       let made = null;
       try {
         const shown = codeView(rec.client);

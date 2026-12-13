@@ -58,7 +58,8 @@ export async function makeServer(today, { payload = makePayload(today), env = {}
     if (pushed.status !== 200) throw new Error(`fixture: push failed ${pushed.status}`);
   }
   const minted = await act('admin.mintCodes', { token: ADMIN, count: 1 });
-  const redeemed = await act('member.redeem', { code: CODE, eliteCode: minted.body.codes[0] });
+  // with nothing synced, as the app does on a device without sync: newSync (its code is new)
+  const redeemed = await act('member.redeem', { code: CODE, eliteCode: minted.body.codes[0], ...(payload ? {} : { newSync: true }) });
   if (redeemed.status !== 200) throw new Error('fixture: redeem failed');
   return {
     mock, elite, act, eliteCode: minted.body.codes[0],

@@ -612,7 +612,8 @@ export async function redeemElite({ api, eliteCode, syncCode, pending, makeCode,
     code = pending.get() || '';
     if (!code) { code = makeCode(); pending.set(code); }
   }
-  let r = await api('member.redeem', { code, eliteCode });
+  // newSync: this device has no sync yet and made this code itself; sync goes on only if the code works
+  let r = await api('member.redeem', { code, eliteCode, ...(syncCode ? {} : { newSync: true }) });
   if (!stillHere()) return { dropped: true };
   if (!r.ok && !syncCode && r.status === 404) {
     const s = await api('member.status', { code });

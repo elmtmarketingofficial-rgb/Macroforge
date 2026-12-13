@@ -87,11 +87,11 @@ describe('member.redeem: a one-time Elite code', () => {
     const { body } = await t.act('admin.mintCodes', { token: ADMIN });
     const before = await t.act('member.status', { code: MEMBER });
     expect(before.body.elite.active).toBe(false);
-    const r = await t.act('member.redeem', { code: MEMBER, eliteCode: body.codes[0].toLowerCase() });
+    const r = await t.act('member.redeem', { code: MEMBER, newSync: true, eliteCode: body.codes[0].toLowerCase() });
     expect(r.status).toBe(200);
     expect(r.body.elite.active).toBe(true);
     expect((await t.act('member.status', { code: MEMBER })).body.elite.active).toBe(true);
-    const again = await t.act('member.redeem', { code: OTHER_MEMBER, eliteCode: body.codes[0] });
+    const again = await t.act('member.redeem', { code: OTHER_MEMBER, newSync: true, eliteCode: body.codes[0] });
     expect(again.status).toBe(404);
     expect((await t.act('member.status', { code: OTHER_MEMBER })).body.elite.active).toBe(false);
   });
@@ -99,29 +99,29 @@ describe('member.redeem: a one-time Elite code', () => {
     const t = setup();
     const { body } = await t.act('admin.mintCodes', { token: ADMIN });
     const [a, b] = await Promise.all([
-      t.act('member.redeem', { code: MEMBER, eliteCode: body.codes[0] }),
-      t.act('member.redeem', { code: OTHER_MEMBER, eliteCode: body.codes[0] }),
+      t.act('member.redeem', { code: MEMBER, newSync: true, eliteCode: body.codes[0] }),
+      t.act('member.redeem', { code: OTHER_MEMBER, newSync: true, eliteCode: body.codes[0] }),
     ]);
     expect([a.status, b.status].sort()).toEqual([200, 404]);
   });
   it('needs a sync code; refuses made-up codes', async () => {
     const t = setup();
     expect((await t.act('member.redeem', { code: '', eliteCode: 'EL-AAAA-BBBB-CCCC' })).status).toBe(400);
-    expect((await t.act('member.redeem', { code: MEMBER, eliteCode: 'EL-AAAA-BBBB-CCCC' })).status).toBe(404);
-    expect((await t.act('member.redeem', { code: MEMBER, eliteCode: 'nonsense' })).status).toBe(400);
+    expect((await t.act('member.redeem', { code: MEMBER, newSync: true, eliteCode: 'EL-AAAA-BBBB-CCCC' })).status).toBe(404);
+    expect((await t.act('member.redeem', { code: MEMBER, newSync: true, eliteCode: 'nonsense' })).status).toBe(400);
   });
   it('a dated code lapses when its days run out', async () => {
     const t = setup();
     const { body } = await t.act('admin.mintCodes', { token: ADMIN, days: 30 });
-    await t.act('member.redeem', { code: MEMBER, eliteCode: body.codes[0] });
+    await t.act('member.redeem', { code: MEMBER, newSync: true, eliteCode: body.codes[0] });
     expect((await t.act('member.status', { code: MEMBER })).body.elite.active).toBe(true);
     t.tick(31 * 864e5);
     expect((await t.act('member.status', { code: MEMBER })).body.elite.active).toBe(false);
   });
   it('gives up after 10 tries a day', async () => {
     const t = setup();
-    for (let i = 0; i < 10; i++) expect((await t.act('member.redeem', { code: MEMBER, eliteCode: 'EL-AAAA-BBBB-CCCC' })).status).toBe(404);
-    expect((await t.act('member.redeem', { code: MEMBER, eliteCode: 'EL-AAAA-BBBB-CCCC' })).status).toBe(429);
+    for (let i = 0; i < 10; i++) expect((await t.act('member.redeem', { code: MEMBER, newSync: true, eliteCode: 'EL-AAAA-BBBB-CCCC' })).status).toBe(404);
+    expect((await t.act('member.redeem', { code: MEMBER, newSync: true, eliteCode: 'EL-AAAA-BBBB-CCCC' })).status).toBe(429);
   });
 });
 
@@ -156,7 +156,7 @@ describe('Elite gate on linking (member.lookupTrainer, member.link)', () => {
     expect((await t.act('member.lookupTrainer', { code: MEMBER, trainerCode: code })).status).toBe(403);
     expect((await t.act('member.link', { code: MEMBER, trainerCode: code, scopes: ['see_food'], memberName: 'Sam' })).status).toBe(403);
     const { body } = await t.act('admin.mintCodes', { token: ADMIN });
-    await t.act('member.redeem', { code: MEMBER, eliteCode: body.codes[0] });
+    await t.act('member.redeem', { code: MEMBER, newSync: true, eliteCode: body.codes[0] });
     const look = await t.act('member.lookupTrainer', { code: MEMBER, trainerCode: code });
     expect(look.status).toBe(200);
     expect(look.body.trainer).toEqual({ name: 'Coach Dana', code });
@@ -168,7 +168,7 @@ describe('Elite gate on linking (member.lookupTrainer, member.link)', () => {
     const t = setup();
     const tr = await t.act('trainer.create', { name: 'Coach Dana' });
     const { body } = await t.act('admin.mintCodes', { token: ADMIN });
-    await t.act('member.redeem', { code: MEMBER, eliteCode: body.codes[0] });
+    await t.act('member.redeem', { code: MEMBER, newSync: true, eliteCode: body.codes[0] });
     const base = { code: MEMBER, trainerCode: tr.body.trainer.code };
     expect((await t.act('member.link', { ...base, scopes: [], memberName: 'Sam' })).status).toBe(400);
     expect((await t.act('member.link', { ...base, scopes: ['read_everything'], memberName: 'Sam' })).status).toBe(400);
@@ -191,7 +191,7 @@ describe('Elite gate on linking (member.lookupTrainer, member.link)', () => {
   it('a member can link at most 3 trainers', async () => {
     const t = setup();
     const { body } = await t.act('admin.mintCodes', { token: ADMIN });
-    await t.act('member.redeem', { code: MEMBER, eliteCode: body.codes[0] });
+    await t.act('member.redeem', { code: MEMBER, newSync: true, eliteCode: body.codes[0] });
     for (let i = 0; i < 4; i++) {
       const tr = await t.act('trainer.create', { name: `T${i}` }, { ip: `192.0.2.${i}` });
       const r = await t.act('member.link', { code: MEMBER, trainerCode: tr.body.trainer.code, scopes: ['see_food'], memberName: 'Sam' });

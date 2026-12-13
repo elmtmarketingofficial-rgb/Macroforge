@@ -1,8 +1,13 @@
 # MacroForge in ChatGPT's plugin directory: application notes
 
-**Status, 12 Dec 2026: notes only. Nothing is submitted and no ZIP was made.**
-Deploying the connector (branch `feat/hosted-connector`), making the demo
-account and submitting are Ethan's (ROADMAP, Open questions 8).
+**Status, 13 Dec 2026: not submitted.** The connector and the privacy policy
+are live on macroforge.club (main `e697273`). The demo account exists. The
+package (`chatgpt-plugin/`, packed by `scripts/pack-chatgpt-plugin.mjs`), the
+draft Terms of Use and Help pages OpenAI requires, and
+`scripts/refresh-demo-dates.mjs` are on the local branch
+`feat/chatgpt-listing`, not pushed. Waiting on Ethan: the wording of the two
+pages, and how the required video walkthrough is recorded. He presses the
+final Submit (ROADMAP, Open question 13).
 
 Why the directory matters: on OpenAI's help page (read 12 Dec 2026), members
 can add a custom server themselves only on ChatGPT Business, Enterprise and Edu,
@@ -45,12 +50,16 @@ the directory.
 
 MacroForge has no accounts. A member's data is tied to their **sync code**.
 
-**Proposed approach (Ethan's call):**
-- Ethan makes a dedicated demo MacroForge in a fresh browser, with sample data
-  and none of his own: a few days of food logs, some weigh-ins, a workout, a
-  pantry and a shopping list.
-- He turns on device sync there, and gives the reviewers that sync code as the
-  test credential.
+**Made 13 Dec 2026** by the engineering lead (settled in ROADMAP, Open
+question 13): a MacroForge made in a fresh browser on production, holding
+made-up data only: 16 days of food logs (62 entries) against targets of
+180 g protein, 210 g carbs and 65 g fat, 21 weigh-ins drifting down from about
+188 lb, 3 workouts (upper, lower, upper), 4 pantry items and 3 shopping-list
+items. Its sync code is in `.secrets.local` as `DEMO_SYNC_CODE`, never in the
+repo or a chat. Ethan enters it as the reviewer credential in OpenAI's
+dashboard (Review details), not in the ZIP, which must hold no credentials.
+Run `node scripts/refresh-demo-dates.mjs --write` the day it is submitted, so
+the last logged day is that day.
 
 **Reviewer steps:**
 1. Add the connector in ChatGPT.
@@ -174,11 +183,17 @@ Use the demo account. Tick the permissions named in each case.
 
 ## Not covered here
 
-- **Privacy policy:** if the application asks for a privacy policy URL, this
-  repo has no privacy page (searched `public/` and the HTML entry points,
-  12 Dec 2026).
-- **The directory's own rules:** OpenAI's current submission requirements were
-  not re-read for these notes beyond the help page above. Check them at
-  submission time.
-- **Connection never tested:** nothing here has been tried against ChatGPT
-  itself. The connector is not deployed.
+- **Policy pages:** the privacy policy is live at
+  `https://macroforge.club/privacy`. OpenAI's MCP review also requires a
+  terms page and a support page; both are drafted on `feat/chatgpt-listing`
+  (`/terms`, `/support`) and wait for Ethan's word on the wording.
+- **The directory's own rules:** re-read 13 Dec 2026 (the submission and
+  plugin-guidelines pages on developers.openai.com). The package follows them:
+  5 positive and 3 negative test cases, no credentials in the ZIP, all four
+  policy URLs, display name and short description of 30 characters or fewer.
+  A video walkthrough URL is also required and is entered at submission.
+- **Tested against ChatGPT's own flow, but not inside ChatGPT:** on 13 Dec,
+  after the deploy, a script did what ChatGPT does (register with ChatGPT's
+  callback, sign in with the demo code, approve, exchange the code, list and
+  call the tools, refresh) and every step passed. Nothing has yet been run
+  from chatgpt.com itself: a free ChatGPT account can't add a custom server.

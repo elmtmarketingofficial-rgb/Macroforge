@@ -1,8 +1,10 @@
 # The hosted connector: what was built, what was checked, what was not
 
-Branch `feat/hosted-connector`, from main at `4132789`, on 12 Dec 2026. Not
-deployed: nothing here has run on macroforge.club, and macroforge.club was
-never contacted while building or testing it.
+Branch `feat/hosted-connector`, from main at `4132789`, on 12 Dec 2026.
+Everything below was built and checked before deploying, without contacting
+macroforge.club. **Live on macroforge.club since 13 Dec 2026** (main
+`e697273`); the checks run there after the deploy are in "Checked live" at
+the end.
 
 ## What was built
 
@@ -252,10 +254,9 @@ was fixed, except those listed under accepted residual risks.
   Code a loopback redirect on any port, which since 21c1fbf is exempt from the
   day's cap. An older help article said the callback "may" move to claude.com;
   if it does, add it to `KNOWN_CALLBACKS`.
-- **Vercel's place headers:** on MacroForge's own deployment, whether Vercel
-  overwrites an `x-vercel-ip-city` or `x-vercel-ip-country` header a client
-  sends itself was not checked here (forged values were replaced on Vercel's
-  own geolocation example, 13 Dec). A city is now accepted only as a name
+- **Vercel's place headers:** checked on macroforge.club after the deploy
+  (13 Dec): Vercel replaces an `x-vercel-ip-city` or `x-vercel-ip-country`
+  header a client sends itself (see "Checked live"). A city is now accepted only as a name
   (letters, marks, spaces and . ' -, at most 40), so a forged one cannot
   carry punctuation or digits; a short sentence of plain words still could.
 - **ChatGPT's own screens:** they say "MCP" in places. Member-facing text here
@@ -300,3 +301,25 @@ was fixed, except those listed under accepted residual risks.
 - **Saving:** a saved week replaces every planned meal on its seven days,
   including a trainer's, as the app's own Save does. The permission says so,
   and the plan's notes say how many will be replaced.
+
+## Checked live, 13 Dec 2026, after the deploy (main `e697273`)
+
+Each from this computer against macroforge.club, with the made-up demo
+account or a made-up sync code, and cleaned up afterwards.
+
+- **Discovery and refusals:** both metadata documents answer as built; `/mcp`
+  without a token answers 401 with its `WWW-Authenticate` resource-metadata
+  header, and a made-up `AK-` key is refused (401).
+- **Place shown on the phone:** a pairing code asked for with a forged
+  `x-vercel-ip-city` and `x-vercel-ip-country` showed the real place, the same
+  as the control asked for without them. Both requests were then denied.
+- **Full flow, as ChatGPT:** register with ChatGPT's callback (201);
+  authorize; the page named the app "ChatGPT" from OpenAI; sign in with the
+  demo sync code; approve (redirect to ChatGPT's callback with code, state and
+  `iss`); token exchange (1 hour); `initialize`; 15 tools listed; six reads and
+  `macroforge_plan_week` answered; the refresh token rotated; after the
+  assistant was removed in the app, its token was refused (401).
+- **Admin token:** rotated before the deploy; the new one is accepted, the
+  old one and none are refused (401).
+- **Not checked live:** the approve-on-my-phone path end to end with a real
+  phone, and anything inside chatgpt.com or claude.ai themselves.

@@ -317,6 +317,8 @@ outside this file and need someone with edit rights on them:
    `VAPID_SUBJECT` variable (name seen in `vercel env ls`; value not read), and
    that is what production uses. If it names any non-MacroForge mailbox, it
    needs changing in Vercel. Ethan's; env values are his. *Raised 12 Dec.*
+   **Done 13 Dec** (Ethan's go-ahead with the release): set to
+   `mailto:ethan@macroforge.club` before the deploy.
 10. **Scrubbing device fingerprints from old invite records.** Since 12 Dec
    `api/invite.js` stores no device hashes and strips them from a record
    when its key is next used, or when its owner unsubscribes. Records from
@@ -324,6 +326,11 @@ outside this file and need someone with edit rights on them:
    then, which for most is never. A one-off scrub of `mf:invites` would end
    it; it writes to production data, so it is Ethan's to approve. *Raised 12 Dec.*
    **Approved by Ethan 12 Dec ("yes to both"):** scrub once this ships.
+   **13 Dec:** shipped. The scrub is a tested script (dry run first, then a
+   compare-and-set per record so a key use or unsubscribe at the same
+   moment is never written over; counts only). Reading production's
+   database settings is refused to the engineering session, so Ethan runs
+   it from his own PowerShell.
 11. ~~**A secret of its own for hashing addresses and signing unsubscribe
    links.**~~ **Resolved 12 Dec without a new variable** (the engineering
    lead's brief):
@@ -331,9 +338,10 @@ outside this file and need someone with edit rights on them:
    - unsubscribe links and the photo limiter's address hash use keys derived
      from `ADMIN_TOKEN` for that purpose alone (`api/_admin.js`).
    Rotating `ADMIN_TOKEN` still breaks every unsubscribe link already sent.
-   The visitor-count salt in `api/track.js` is still the raw token on
-   purpose: changing it would double-count returning visitors in the 30-day
-   unique figure (PRIVACY-FIXES.md §11). *Raised 12 Dec.*
+   The visitor-count salt in `api/track.js` became `subkey('track', …)` in
+   the deploy that rotated the token (13 Dec), so the 30-day unique figure
+   restarted once. Never change it again: every change double-counts
+   returning visitors across it (PRIVACY-FIXES.md §11). *Raised 12 Dec.*
 12. **Rotate `ADMIN_TOKEN` at the deploy that ships `fix/privacy-truth`.**
    Until then the Developer screen sent it in URLs, so request logs may hold
    it, and derived keys don't help a token that has already been seen.
@@ -343,12 +351,17 @@ outside this file and need someone with edit rights on them:
    - Afterwards, re-seed the Developer device with `#admin=<new token>` and
      update `.secrets.local`.
    Ethan's: env values are his. *Raised 12 Dec.*
+   **Done 13 Dec** before the deploy, with Ethan's go-ahead: production
+   accepts the new token and refuses the old one; `.secrets.local` holds the
+   new one. Left: re-seed the Developer device (Ethan's, with the line he
+   was given).
 
 ## Privacy fixes — 12 Dec 2026 (branch `fix/privacy-truth`)
 
 Made so a first privacy policy can be true. Each fix, with its evidence and
 what was not checked, is in `PRIVACY-FIXES.md`. Live only once that branch is
-merged and deployed: check `git log main` before saying so.
+merged and deployed: check `git log main` before saying so. **Live on
+macroforge.club since 13 Dec 2026** (main e697273, with the connector).
 
 - **The old `?code=` sync pull.** Pulls now send the sync code in an
   `X-Sync-Code` header; `api/sync.js` still accepts `?code=` for copies of the
@@ -368,7 +381,7 @@ merged and deployed: check `git log main` before saying so.
   record `mf:eliteredeemed:*` keeps the member's code hash after the synced
   copy is deleted, and `trainer.create` stores an unsalted hash of the
   caller's address for two days. Both are in `api/_elite-core.js`.~~
-  **Done 13 Dec 2026** on `release/connector-privacy`, not deployed:
+  **Done 13 Dec 2026** on `release/connector-privacy`, live since 13 Dec (e697273):
   deleting the synced copy now strips the member from every redeem record it
   finds through the minted-codes set, for a member who has an Elite record (a
   code redeemed before then and minted before that set existed, on 7 Dec, is
@@ -379,7 +392,7 @@ merged and deployed: check `git log main` before saying so.
   arriving after the synced copy was deleted is refused on the server, and one
   racing the deletion is undone (re-review, 13 Dec; checked with a real delete
   against the 985c8b2 control).
-- **Still true after deletion, and now said in the policy draft:** per-member
+- **Still true after deletion, and said in the live policy (13 Dec):** per-member
   allowance counters (redeem, lookup and assistant tries a day) are keyed by
   the hash of the sync code and expire within 2 days of the deletion.
 
@@ -583,7 +596,7 @@ their agent?"*
 into Claude (Customize → Connectors → Add custom connector) or ChatGPT, a
 MacroForge page opens ("Let Claude see and do:"), they tick what it may see
 and change (all off to start) and approve. No key, no install, no file to
-edit. Built on branch `feat/hosted-connector`; not deployed. What was built,
+edit. **Live on macroforge.club since 13 Dec 2026** (main e697273). What was built,
 every check and what was not checked: `CONNECTOR-VERIFY.md`.
 
 **Who may connect — Ethan's decision, 12 Dec 2026: "Every member", not
@@ -622,8 +635,14 @@ chat only.
 - **ChatGPT reach (OpenAI's help page, read 12 Dec 2026):** members can add a
   custom server themselves only on ChatGPT Business, Enterprise and Edu, on
   the web. Free, Plus and Pro members reach MacroForge only once it is listed
-  in ChatGPT's plugin directory. Application notes, not yet submitted:
-  `PLUGIN-SUBMISSION.md`.
+  in ChatGPT's plugin directory. Not submitted yet. The package, the draft
+  Terms of Use and Help pages OpenAI requires, and the demo account's
+  date refresh are on branch `feat/chatgpt-listing` (13 Dec; local, not
+  pushed: the repo is public and the pages' wording isn't approved); the demo
+  account exists (made-up data only, its sync code in `.secrets.local` as
+  `DEMO_SYNC_CODE`). Waiting on Ethan: the wording of the two new pages,
+  and how the video walkthrough OpenAI requires gets recorded (a free
+  ChatGPT account can't add a custom server). Notes: `PLUGIN-SUBMISSION.md`.
 - **"Plan my week" is part of the connector. Ethan, 12 Dec 2026: *"don't
   forget about whipp.app"*.** The week planner works from Claude and ChatGPT
   through the same connector: `macroforge_plan_week` and
@@ -636,7 +655,7 @@ chat only.
   app's own planner, compiled for the server from `src/lib/week*.ts` by
   `npm run compile:week` (a test fails if the copy and the source differ).
   Foods the member never wants always apply; a saved week's items count
-  toward the assistant's 60 shopping items a day. Built on the same branch; not deployed.
+  toward the assistant's 60 shopping items a day. Live since 13 Dec 2026.
 - **Security review, 13 Dec 2026 (three rounds, independent reviewer):** one
   high (pairing-code phishing), two medium (a phone approval replacing an
   existing link; the day's registration cap) and five low findings, all
@@ -647,16 +666,22 @@ chat only.
   from `/oauth/authorize` go only to the known callbacks or loopback, after a
   sign-in (stricter than first briefed; accepted by the engineering lead).
   Vercel replaced forged `x-vercel-ip-*` headers on its own geolocation
-  example; check once more on macroforge.club at deploy.
+  example, and on macroforge.club after the deploy (13 Dec): a pairing code
+  asked for with a forged city and country showed the real place, the same
+  as the control asked for without them.
 - **Accepted for now:** reconnecting the same app by phone adds a second
   assistant rather than replacing the first (the price of the M1 fix; the
   member removes the old one, and the cap of 3 holds).
 - **Follow-up, not in this release:** assistant changes send a push notice
   only to devices with Elite on (`pushWant` in `App.jsx`); with assistants
   free for every member, the notice should follow the assistant rule.
-- **Privacy policy:** the release changes 7 lines of `public/privacy.html`
-  (plus one on allowance counters). Waiting for Ethan's word on the exact
-  text before it goes live.
+- **Privacy policy:** the release changed 8 lines of `public/privacy.html`.
+  Ethan, 13 Dec 2026: "yes to all 8, put it live". Live with the release.
+- **Checked live on 13 Dec, after the deploy,** with the made-up demo
+  account: register as ChatGPT, sign in with the sync code, approve, token
+  exchange, all 15 tools listed, six reads and `macroforge_plan_week`
+  answered, the refresh token rotated, and the token was refused once the
+  assistant was removed.
 - **Settled:** the demo account, deploy and application (Open question 13).
 
 ---

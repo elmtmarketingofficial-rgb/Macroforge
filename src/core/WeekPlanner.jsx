@@ -43,7 +43,7 @@ function ingredientLine(name, amount) {
     return { what: `${Math.abs(amount - n) > 0.05 ? 'about ' : ''}${n} ${n === 1 ? f.name.toLowerCase() : `${f.name.toLowerCase()}s`}`, note: '' };
   }
   const g = amount >= 10 ? Math.round(amount / 5) * 5 : Math.max(1, Math.round(amount));
-  if (f.each) return { what: `${halves(amount / f.each)} ${f.name.toLowerCase()}${amount / f.each > 1 ? 's' : ''}`, note: `${g} g` };
+  if (f.each) return { what: `${halves(amount / f.each)} ${f.name.toLowerCase()}${amount / f.each > 1 ? 's' : ''}`, note: `${Math.round(amount)} g` };
   const label = shopName(f.name).toLowerCase();
   if (f.basis === 'cooked' && Math.abs(f.buy.yield - 1) > 0.02) {
     const raw = Math.round(amount / f.buy.yield / 5) * 5;

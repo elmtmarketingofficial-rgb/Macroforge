@@ -167,6 +167,7 @@ async function skipOnboarding(page, { targets } = {}) {
     const nums = page.locator('input[type=number]');
     await nums.nth(0).fill(String(targets[0])); await nums.nth(1).fill(String(targets[1])); await nums.nth(2).fill(String(targets[2]));
     await page.getByRole('button', { name: /Save targets/ }).click();
+    await page.getByRole('button', { name: /Skip for now/ }).click(); // the "Your first week" step
     await page.getByRole('button', { name: /Stock my kitchen/ }).click();
     await page.getByRole('button', { name: /^Next$/ }).click();
   } else {

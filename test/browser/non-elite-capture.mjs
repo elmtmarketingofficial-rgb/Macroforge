@@ -49,6 +49,7 @@ await page.getByRole('button', { name: /I know my numbers/ }).click();
 const nums = page.locator('input[type=number]');
 await nums.nth(0).fill('150'); await nums.nth(1).fill('200'); await nums.nth(2).fill('60');
 await page.getByRole('button', { name: /Save targets/ }).click();
+await page.getByRole('button', { name: /Skip for now/ }).click(); // the "Your first week" step
 await page.getByRole('button', { name: /Stock my kitchen/ }).click();
 await page.getByRole('button', { name: /^Next$/ }).click();
 await grab('onboarding-3');

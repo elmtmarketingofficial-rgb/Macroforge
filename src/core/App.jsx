@@ -3229,7 +3229,10 @@ export default function App() {
         select { color-scheme: dark; appearance: none; }
         @keyframes fadein { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
         @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }
-        .fadein { animation: fadein .32s ease both; }
+        /* 'backwards', not 'both': a transform animation that stays filled after it ends
+           makes the element the containing block for position:fixed children, so a
+           modal opened inside a long Plan tab was centred thousands of px down */
+        .fadein { animation: fadein .32s ease backwards; }
         .recharts-surface { overflow: visible; }
         ::-webkit-scrollbar { width: 0; height: 0; }
       `}</style>

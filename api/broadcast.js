@@ -2,14 +2,18 @@
    awkward: it will not send unless the caller passes back the exact recipient
    count it is about to mail, so a mistaken click can't reach the whole list.
 
-   GET  ?token=...            → who would receive it, without sending
-   POST {token, subject, body, confirmCount}  → sends
-   POST {token, subject, body, testTo}        → sends only to that one address
+   The admin token goes in an X-Admin-Token header (api/_admin.js); a POST
+   may carry it in its JSON body instead. Never in the URL: since 12 Dec 2026
+   ?token= is refused here (no copy of the app calls this endpoint).
+   GET  [?audience=afterload]                 → who would receive it, without sending
+   POST {subject, body, confirmCount}         → sends
+   POST {subject, body, testTo}               → sends only to that one address
 
    Every message carries that recipient's own unsubscribe link and a
    List-Unsubscribe header (api/_unsub.js, 12 Dec 2026). */
 import { configured as storeConfigured, redis as storeRedis } from './_store.js';
 import { unsubUrl, unsubHeaders } from './_unsub.js';
+import { isAdmin, ADMIN_HEADER } from './_admin.js';
 
 const APP_URL = process.env.APP_URL || 'https://macroforge.club';
 
@@ -147,10 +151,10 @@ async function sendOne({ key, from, replyTo, to, subject, body, unsub, fetchFn }
 
 export function createBroadcastHandler({ redis, configured, env = process.env, fetchFn = (u, i) => fetch(u, i) }) {
   return async function handler(req, res) {
-    const token = (req.method === 'GET' ? req.query?.token : req.body?.token) || '';
-    if (!env.ADMIN_TOKEN || token !== env.ADMIN_TOKEN) {
-      return res.status(401).json({ error: 'unauthorized' });
-    }
+    res.setHeader('Cache-Control', 'no-store');
+    const bodyToken = req.method === 'POST' && typeof req.body?.token === 'string' ? req.body.token : '';
+    const admin = isAdmin(req, { env }) || (!!bodyToken && isAdmin({ headers: { [ADMIN_HEADER]: bodyToken } }, { env }));
+    if (!admin) return res.status(401).json({ error: 'unauthorized' });
     if (!configured) return res.status(503).json({ error: 'storage not configured' });
 
     if (req.method === 'GET') {

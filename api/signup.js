@@ -5,6 +5,7 @@ import { configured as storeConfigured, redis as storeRedis } from './_store.js'
 import { record } from './track.js';
 import { keyFor } from './invite.js';
 import { unsubUrl, unsubHeaders, unsubscribe, unsubPage, UNSUB_PAGE_HEADERS, TOKEN_RE } from './_unsub.js';
+import { requireAdmin } from './_admin.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const APP_URL = process.env.APP_URL || 'https://macroforge-v2.vercel.app';
@@ -167,8 +168,9 @@ export function createSignupHandler({ redis, configured, env = process.env, fetc
       return res.status(200).json({ stored: true, invited: invite.sent, recent: !mayResend, resent: Boolean(existing && invite.sent) });
     }
     if (req.method === 'GET') {
-      const token = (req.query && req.query.token) || '';
-      if (!env.ADMIN_TOKEN || token !== env.ADMIN_TOKEN) return res.status(401).json({ error: 'unauthorized' });
+      // the admin token: X-Admin-Token header (api/_admin.js); ?token= only
+      // from copies of the app installed before 12 Dec 2026
+      if (!requireAdmin(req, res, { env, legacyQuery: true })) return;
       if (!configured) return res.status(200).json({ signups: [] });
       const vals = (await redis('HVALS', 'mf:signups')) || [];
       const signups = vals

@@ -79,4 +79,9 @@ describe('the app says what is true about where data goes (item 6)', () => {
     expect(landing).not.toContain('nothing else');
     expect(landing).toContain('every email has an unsubscribe link');
   });
+  it('/join\'s "Private by design" card says what sync keeps, and where', () => {
+    const landing = read('landing.html');
+    expect(landing).not.toContain('Your data lives on your device');
+    expect(landing).toContain("What you log stays on your device unless you turn on sync, which keeps a copy on MacroForge's server");
+  });
 });

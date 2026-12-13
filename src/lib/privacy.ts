@@ -44,6 +44,16 @@ export function analyticsUrl(raw: string): string {
   }
 }
 
+/* ---- the admin token stays out of URLs (12 Dec 2026) ----
+   The Developer screens used to put it in the query string, which request
+   logs keep. It goes in a header now; the server side is api/_admin.js. */
+export const ADMIN_TOKEN_HEADER = 'X-Admin-Token';
+
+/** An admin read: the token in a header, never in the URL, never cached. */
+export function adminGet(path: string, token: string): { url: string; init: RequestInit } {
+  return { url: path, init: { method: 'GET', headers: { [ADMIN_TOKEN_HEADER]: token }, cache: 'no-store' } };
+}
+
 /* ---- "Clear this device" ----
    What the confirm screen says, built from the device's own state so it says
    exactly what will happen and nothing that will not. */

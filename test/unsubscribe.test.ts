@@ -33,7 +33,7 @@ function mailer() {
   return { sent, fetchFn };
 }
 /** A Vercel-style req/res that also takes send() and keeps headers. */
-function run(handler: any, req: { method: string; query?: any; body?: any }) {
+function run(handler: any, req: { method: string; query?: any; body?: any; headers?: any }) {
   return new Promise<{ status: number; body: any; headers: Record<string, string> }>((resolve, reject) => {
     let status = 200; const headers: Record<string, string> = {};
     const res: any = {
@@ -130,9 +130,9 @@ describe('unsubscribing', () => {
     // and a broadcast now reaches only them
     const { sent, fetchFn } = mailer();
     const b = createBroadcastHandler({ redis, configured: true, env: ENV, fetchFn });
-    const list = await run(b, { method: 'GET', query: { token: SECRET } });
+    const list = await run(b, { method: 'GET', headers: { 'x-admin-token': SECRET } });
     expect(list.body.emails).toEqual([B]);
-    const afterloadList = await run(b, { method: 'GET', query: { token: SECRET, audience: 'afterload' } });
+    const afterloadList = await run(b, { method: 'GET', headers: { 'x-admin-token': SECRET }, query: { audience: 'afterload' } });
     expect(afterloadList.body.recipients).toBe(0);
     expect(sent).toHaveLength(0);
   });

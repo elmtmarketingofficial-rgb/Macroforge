@@ -1,6 +1,7 @@
 /* Unknown-food reports: the app POSTs barcodes it had no knowledge of;
    the developer reads them back with the admin token. One row per barcode. */
 import { configured, redis } from './_store.js';
+import { requireAdmin } from './_admin.js';
 
 export default async function handler(req, res) {
   if (req.method === 'POST') {
@@ -16,8 +17,9 @@ export default async function handler(req, res) {
     return res.status(200).json({ stored: true });
   }
   if (req.method === 'GET') {
-    const token = (req.query && req.query.token) || '';
-    if (!process.env.ADMIN_TOKEN || token !== process.env.ADMIN_TOKEN) return res.status(401).json({ error: 'unauthorized' });
+    // the admin token: X-Admin-Token header (api/_admin.js); ?token= only
+    // from copies of the app installed before 12 Dec 2026
+    if (!requireAdmin(req, res, { legacyQuery: true })) return;
     if (!configured) return res.status(200).json({ reports: [], note: 'storage not configured' });
     const vals = (await redis('HVALS', 'mf:reports')) || [];
     const reports = vals

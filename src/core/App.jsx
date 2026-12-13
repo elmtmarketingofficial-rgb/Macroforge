@@ -30,7 +30,7 @@ import { makeStarterLibrary, upgradeStarterLibrary, mergeStarterLibrary, STARTER
 import { trackOnce, trackDaily, hasFired } from '../lib/track';
 import { groupByAisle, aisleForCategory } from '../lib/aisles';
 import { storage } from '../storage';
-import { ageProblem, clearDeviceText, MIN_AGE } from '../lib/privacy';
+import { ageProblem, clearDeviceText, MIN_AGE, adminGet } from '../lib/privacy';
 
 /* Barcode scanner loads lazily — camera + decoder stay out of the main bundle */
 const Scanner = React.lazy(() => import('./Scanner.jsx'));
@@ -2288,19 +2288,21 @@ function ReportsModal({ open, onClose, token, localUnknowns }) {
   useEffect(() => {
     if (!open) return;
     setRows(null); setSignups(null); setFeedback(null); setStats(null); setErr('');
-    fetch(`/api/track?token=${encodeURIComponent(token)}&days=30`)
+    // the admin token goes in a header, never the URL (src/lib/privacy.ts adminGet)
+    const get = (path) => { const r = adminGet(path, token); return fetch(r.url, r.init); };
+    get('/api/track?days=30')
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`server ${r.status}`))))
       .then((d) => setStats(d))
       .catch(() => setStats({ totals: {}, sources: [], days: [] }));
-    fetch(`/api/report?token=${encodeURIComponent(token)}`)
+    get('/api/report')
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`server ${r.status}`))))
       .then((d) => setRows(Array.isArray(d.reports) ? d.reports : []))
       .catch((e) => setErr(String(e.message || e)));
-    fetch(`/api/signup?token=${encodeURIComponent(token)}`)
+    get('/api/signup')
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`server ${r.status}`))))
       .then((d) => setSignups(Array.isArray(d.signups) ? d.signups : []))
       .catch(() => setSignups([]));
-    fetch(`/api/feedback?token=${encodeURIComponent(token)}`)
+    get('/api/feedback')
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`server ${r.status}`))))
       .then((d) => setFeedback(Array.isArray(d.feedback) ? d.feedback : []))
       .catch(() => setFeedback([]));

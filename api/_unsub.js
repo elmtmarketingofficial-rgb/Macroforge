@@ -3,7 +3,8 @@
    and a List-Unsubscribe header the mail app's own button uses.
 
    The link holds a signed token for the address, never the address: an HMAC
-   of the address under the server's ADMIN_TOKEN, cut to 132 bits. Nothing new
+   of the address, cut to 132 bits, under a key derived from the server's
+   ADMIN_TOKEN for this purpose only (subkey "unsub", api/_admin.js). Nothing new
    is stored to make it work; unsubscribing works out which signup a token
    belongs to by signing each address on the list again. If ADMIN_TOKEN ever
    changes, links in emails already sent stop matching, so don't rotate it
@@ -13,14 +14,17 @@
    MacroForge is at Vercel Hobby's limit of 12 functions. The underscore keeps
    Vercel from making this file a function of its own. */
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { subkey } from './_admin.js';
 
 export const TOKEN_RE = /^[A-Za-z0-9_-]{22}$/;
 const norm = (email) => String(email || '').trim().toLowerCase();
 
-/** The token for one address. Same address and secret, same token. */
+/** The token for one address. Same address and secret, same token. The
+ *  secret (ADMIN_TOKEN) only derives the key; it never signs anything itself. */
 export function unsubToken(email, secret) {
-  if (!secret) return '';
-  return createHmac('sha256', String(secret)).update(`macroforge-unsubscribe-v1|${norm(email)}`).digest('base64url').slice(0, 22);
+  const key = subkey('unsub', secret);
+  if (!key) return '';
+  return createHmac('sha256', key).update(`macroforge-unsubscribe-v1|${norm(email)}`).digest('base64url').slice(0, 22);
 }
 
 /** The link that goes in the email, or '' when it can't be made. */

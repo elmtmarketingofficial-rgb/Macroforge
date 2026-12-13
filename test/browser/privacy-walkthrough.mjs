@@ -63,7 +63,7 @@ async function device(label) {
     } catch (e) { out = { status: 500, body: { error: String(e) } }; }
     let who = label;
     try { who = pageLabels.get(r.frame().page()) || label; } catch {}
-    apiLog.push({ label: who, at: Date.now(), method: r.method(), path: u.pathname + u.search, codeHeader: !!r.headers()['x-sync-code'], status: out.status });
+    apiLog.push({ label: who, at: Date.now(), method: r.method(), path: u.pathname + u.search, codeHeader: !!r.headers()['x-sync-code'], adminHeader: r.headers()['x-admin-token'] || '', status: out.status });
     await route.fulfill({ status: out.status, contentType: 'application/json', body: JSON.stringify(out.body ?? null) });
   });
   const page = watch(await ctx.newPage(), label);
@@ -273,6 +273,18 @@ try {
   });
   check('The app hands Vercel Analytics a beforeSend that strips the invite key and fragment', va.found && va.url === 'https://macroforge.club/?utm_source=reddit', JSON.stringify(va));
 
+  /* the Developer screen (this device took a made-up admin token from #admin=) */
+  await c.mouse.click(5, 5); // close first run
+  await c.getByTitle('Settings').click();
+  const devAt = Date.now();
+  await c.getByRole('button', { name: /Unknown-food reports/ }).click();
+  await waitFor(() => apiLog.filter((x) => x.label === 'analytics' && x.at >= devAt).length >= 4, 6000);
+  const dev = apiLog.filter((x) => x.label === 'analytics' && x.at >= devAt && /^\/api\/(track|report|signup|feedback)/.test(x.path));
+  check('The Developer screen sends the admin token in a header to all four endpoints, never in a URL',
+    dev.length === 4 && dev.every((x) => x.adminHeader === 'made-up-token' && !/token=/.test(x.path)),
+    dev.map((x) => `${x.method} ${x.path} [header ${x.adminHeader ? 'yes' : 'no'}]`).join(', '));
+  await shot(c, '12-developer-screen');
+
   /* ================= fonts ================= */
   const googleFonts = allRequests.filter((r) => /fonts\.(googleapis|gstatic)\.com/.test(r.url));
   check('No request to fonts.googleapis.com or fonts.gstatic.com from either page', googleFonts.length === 0, googleFonts.map((r) => r.url).join(', '));
@@ -291,6 +303,8 @@ try {
   check('/join loads its fonts locally and asks Google for nothing', joinGoogle.length === 0 && joinLoaded.includes('Archivo'), joinLoaded.join(', '));
   const fine = await j.evaluate(() => document.querySelector('.fine')?.textContent || '');
   check('/join fine print matches the Afterload box and the unsubscribe link', fine.includes('Afterload only if you tick that box') && fine.includes('every email has an unsubscribe link'), fine);
+  const card = await j.evaluate(() => [...document.querySelectorAll('h3')].find((h) => /Private by design/.test(h.textContent))?.parentElement?.textContent || '');
+  check('/join\'s "Private by design" card says the log stays on the device unless sync is on, and where the copy is kept', card.includes('What you log stays on your device unless you turn on sync') && card.includes("MacroForge's server") && !card.includes('Your data lives on your device'), card.replace(/\s+/g, ' ').trim());
   await shot(j, '10-join');
 
   /* control: this recorder does see a Google Fonts request when a page makes one */

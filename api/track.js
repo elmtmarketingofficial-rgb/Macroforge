@@ -11,6 +11,7 @@
    first food logged, first week planned. Broken down by traffic source. */
 import { createHash } from 'node:crypto';
 import { configured, redis } from './_store.js';
+import { requireAdmin } from './_admin.js';
 
 /* Only these are recorded; anything else is dropped. Order is funnel order. */
 export const EVENTS = [
@@ -42,6 +43,11 @@ const cleanSource = (src) => {
    hashed here so what's stored is opaque even to us, and it stays stable across
    days so a returning visitor isn't counted twice. */
 const visitorHash = (req, did) => {
+  /* Still the raw ADMIN_TOKEN, not a derived key (api/_admin.js), on purpose:
+     the 30-day unique count is a union of the daily counts (PFCOUNT over the
+     days, below), so any change to this salt counts every returning visitor
+     twice in every window that spans the change. Change it only together
+     with a decision to restart the unique-visitor figure. */
   const salt = process.env.ADMIN_TOKEN || 'macroforge';
   if (did) return createHash('sha256').update(`d|${did}|${salt}`).digest('hex').slice(0, 16);
   const ip = String(req?.headers['x-forwarded-for'] || '').split(',')[0].trim();
@@ -78,8 +84,9 @@ export default async function handler(req, res) {
   }
 
   if (req.method === 'GET') {
-    const token = (req.query && req.query.token) || '';
-    if (!process.env.ADMIN_TOKEN || token !== process.env.ADMIN_TOKEN) return res.status(401).json({ error: 'unauthorized' });
+    // the admin token: X-Admin-Token header (api/_admin.js); ?token= only
+    // from copies of the app installed before 12 Dec 2026
+    if (!requireAdmin(req, res, { legacyQuery: true })) return;
     if (!configured) return res.status(200).json({ days: [], sources: [], totals: {} });
 
     const span = Math.min(90, Math.max(1, Number(req.query.days) || 30));

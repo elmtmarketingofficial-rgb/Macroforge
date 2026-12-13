@@ -639,13 +639,13 @@ chat only.
 - **ChatGPT reach (OpenAI's help page, read 12 Dec 2026):** members can add a
   custom server themselves only on ChatGPT Business, Enterprise and Edu, on
   the web. Free, Plus and Pro members reach MacroForge only once it is listed
-  in ChatGPT's plugin directory. Not submitted yet. The package, the draft
-  Terms of Use and Help pages OpenAI requires, and the demo account's
-  date refresh are on branch `feat/chatgpt-listing` (13 Dec; local, not
-  pushed: the repo is public and the pages' wording isn't approved); the demo
+  in ChatGPT's plugin directory. Not submitted yet. The Terms of Use and
+  Help pages OpenAI requires are live at /terms and /support since 13 Dec
+  (main `6a843c9`, wording approved by Ethan as drafted, checked live); the
+  package and the demo account's date refresh are on main; the demo
   account exists (made-up data only, its sync code in `.secrets.local` as
-  `DEMO_SYNC_CODE`). Waiting on Ethan: the wording of the two new pages,
-  and how the video walkthrough OpenAI requires gets recorded (a free
+  `DEMO_SYNC_CODE`). Waiting on Ethan: how the video walkthrough OpenAI
+  requires gets recorded (a free
   ChatGPT account can't add a custom server). Notes: `PLUGIN-SUBMISSION.md`.
 - **"Plan my week" is part of the connector. Ethan, 12 Dec 2026: *"don't
   forget about whipp.app"*.** The week planner works from Claude and ChatGPT

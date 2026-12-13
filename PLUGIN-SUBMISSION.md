@@ -2,11 +2,12 @@
 
 **Status, 13 Dec 2026: not submitted.** The connector and the privacy policy
 are live on macroforge.club (main `e697273`). The demo account exists. The
-package (`chatgpt-plugin/`, packed by `scripts/pack-chatgpt-plugin.mjs`), the
-draft Terms of Use and Help pages OpenAI requires, and
-`scripts/refresh-demo-dates.mjs` are on the local branch
-`feat/chatgpt-listing`, not pushed. Waiting on Ethan: the wording of the two
-pages, and how the required video walkthrough is recorded. He presses the
+Terms of Use and Help pages OpenAI requires are live at /terms and /support
+since 13 Dec (main `6a843c9`; Ethan approved the wording as drafted: "yes, put
+them live"; checked live after the deploy). The package (`chatgpt-plugin/`,
+packed by `scripts/pack-chatgpt-plugin.mjs`) and `scripts/refresh-demo-dates.mjs`
+are on main too. Waiting on Ethan: how the required video walkthrough is
+recorded, and the domain challenge token from OpenAI's form. He presses the
 final Submit (ROADMAP, Open question 13).
 
 Why the directory matters: on OpenAI's help page (read 12 Dec 2026), members
@@ -185,8 +186,11 @@ Use the demo account. Tick the permissions named in each case.
 
 - **Policy pages:** the privacy policy is live at
   `https://macroforge.club/privacy`. OpenAI's MCP review also requires a
-  terms page and a support page; both are drafted on `feat/chatgpt-listing`
-  (`/terms`, `/support`) and wait for Ethan's word on the wording.
+  terms page and a support page: live since 13 Dec at
+  `https://macroforge.club/terms` and `https://macroforge.club/support`
+  (wording approved by Ethan as drafted). Their sources are
+  `scripts/pages/*.body.html`; rebuild with `node scripts/pages/build-pages.mjs`,
+  and any wording change goes back to Ethan before it ships.
 - **The directory's own rules:** re-read 13 Dec 2026 (the submission and
   plugin-guidelines pages on developers.openai.com). The package follows them:
   5 positive and 3 negative test cases, no credentials in the ZIP, all four

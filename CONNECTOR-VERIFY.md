@@ -321,5 +321,16 @@ account or a made-up sync code, and cleaned up afterwards.
   assistant was removed in the app, its token was refused (401).
 - **Admin token:** rotated before the deploy; the new one is accepted, the
   old one and none are refused (401).
-- **Not checked live:** the approve-on-my-phone path end to end with a real
-  phone, and anything inside chatgpt.com or claude.ai themselves.
+- **Real phone, inside Claude (13 Dec, Ethan's screen recording, iPhone):**
+  added the connector in the Claude app, chose Approve on my phone, entered
+  the code in MacroForge, ticked, approved, typed the six-digit number, and
+  Claude read his targets back. It worked end to end. It also showed a
+  defect: his phone app is an older install on macroforge-v2.vercel.app, and
+  the phone said to type the number only on `macroforge-v2.vercel.app/connect`
+  while the real page was on macroforge.club. Fixed in `7b9c1e8`: the server
+  returns `connectAt` (its own origin) and the app shows that. Checked live
+  after the deploy with the demo account: the phone is told
+  `macroforge.club/connect` from both addresses; both requests turned down,
+  nothing connected.
+- **Not checked live:** anything inside chatgpt.com (a free account cannot
+  add a custom server).

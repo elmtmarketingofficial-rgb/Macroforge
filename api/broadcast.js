@@ -4,8 +4,12 @@
 
    GET  ?token=...            → who would receive it, without sending
    POST {token, subject, body, confirmCount}  → sends
-   POST {token, subject, body, testTo}        → sends only to that one address */
-import { configured, redis } from './_store.js';
+   POST {token, subject, body, testTo}        → sends only to that one address
+
+   Every message carries that recipient's own unsubscribe link and a
+   List-Unsubscribe header (api/_unsub.js, 12 Dec 2026). */
+import { configured as storeConfigured, redis as storeRedis } from './_store.js';
+import { unsubUrl, unsubHeaders } from './_unsub.js';
 
 const APP_URL = process.env.APP_URL || 'https://macroforge.club';
 
@@ -15,7 +19,7 @@ const FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial
 const LIME = '#cbff3a';
 const INK = '#0c0c0e';
 
-const shell = (bodyHtml, preheader) => `<!doctype html><html><head><meta charset="utf-8" />
+const shell = (bodyHtml, preheader, unsub) => `<!doctype html><html><head><meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <meta name="color-scheme" content="dark" />
 </head><body style="margin:0;padding:0;background:#08080a;">
@@ -57,7 +61,8 @@ const shell = (bodyHtml, preheader) => `<!doctype html><html><head><meta charset
         <div style="height:1px;background:#1f1f25;font-size:0;line-height:0;">&nbsp;</div>
         <div style="font-family:${FONT};font-size:12px;color:#5b5b65;line-height:1.6;padding-top:16px;">
           You're getting this because you signed up for the MacroForge beta.<br />
-          Reply to this email any time — it reaches a person, not a robot.
+          Reply to this email any time — it reaches a person, not a robot.<br />
+          Don't want these emails? <a href="${esc(unsub)}" style="color:#8c8c96;">Unsubscribe</a>
         </div>
       </td></tr>
 
@@ -117,83 +122,91 @@ function toHtml(body) {
    mail about MacroForge; only people who ticked the box consented to hearing
    about the shop. Sending shop mail to the wrong list breaks a written promise,
    so the filter lives here rather than in whoever is composing the message. */
-const listSignups = async (audience = 'all') => {
+const listSignups = async (redis, audience = 'all') => {
   const vals = (await redis('HVALS', 'mf:signups')) || [];
   const all = vals.map((v) => { try { return JSON.parse(v); } catch { return null; } })
     .filter((s) => s && s.email);
   return audience === 'afterload' ? all.filter((s) => s.afterload === true) : all;
 };
 
-async function sendOne({ key, from, replyTo, to, subject, body }) {
-  const res = await fetch('https://api.resend.com/emails', {
+async function sendOne({ key, from, replyTo, to, subject, body, unsub, fetchFn }) {
+  const res = await fetchFn('https://api.resend.com/emails', {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       from, to: [to], subject,
       ...(replyTo ? { reply_to: replyTo } : {}),
+      headers: unsubHeaders(unsub),
       // preview line in the inbox: the opening sentence, trimmed of markup
-      html: shell(toHtml(body), String(body).trim().split('\n')[0].replace(/^[#>-]+\s*/, '').slice(0, 140)),
-      text: String(body),
+      html: shell(toHtml(body), String(body).trim().split('\n')[0].replace(/^[#>-]+\s*/, '').slice(0, 140), unsub),
+      text: `${String(body)}\n\n—\nDon't want these emails? Unsubscribe: ${unsub}`,
     }),
   });
   return res.ok;
 }
 
-export default async function handler(req, res) {
-  const token = (req.method === 'GET' ? req.query?.token : req.body?.token) || '';
-  if (!process.env.ADMIN_TOKEN || token !== process.env.ADMIN_TOKEN) {
-    return res.status(401).json({ error: 'unauthorized' });
-  }
-  if (!configured) return res.status(503).json({ error: 'storage not configured' });
-
-  if (req.method === 'GET') {
-    const audience = req.query?.audience === 'afterload' ? 'afterload' : 'all';
-    const signups = await listSignups(audience);
-    const everyone = await listSignups('all');
-    return res.status(200).json({
-      audience,
-      recipients: signups.length,
-      emails: signups.map((s) => s.email),
-      shopOptIns: everyone.filter((s) => s.afterload === true).length,
-      total: everyone.length,
-    });
-  }
-
-  if (req.method === 'POST') {
-    const { subject, body, confirmCount, testTo, audience: aud } = req.body || {};
-    const audience = aud === 'afterload' ? 'afterload' : 'all';
-    if (!String(subject || '').trim() || !String(body || '').trim()) {
-      return res.status(400).json({ error: 'subject and body are required' });
+export function createBroadcastHandler({ redis, configured, env = process.env, fetchFn = (u, i) => fetch(u, i) }) {
+  return async function handler(req, res) {
+    const token = (req.method === 'GET' ? req.query?.token : req.body?.token) || '';
+    if (!env.ADMIN_TOKEN || token !== env.ADMIN_TOKEN) {
+      return res.status(401).json({ error: 'unauthorized' });
     }
-    const key = process.env.RESEND_API_KEY;
-    const from = process.env.INVITE_FROM;
-    if (!key || !from) return res.status(503).json({ error: 'mail not configured' });
-    const replyTo = process.env.REPLY_TO || '';
+    if (!configured) return res.status(503).json({ error: 'storage not configured' });
 
-    // dry run to one address first — the only way to see it as a tester will
-    if (testTo) {
-      const ok = await sendOne({ key, from, replyTo, to: String(testTo), subject, body });
-      return res.status(ok ? 200 : 502).json({ test: true, sent: ok ? 1 : 0 });
-    }
-
-    const signups = await listSignups(audience);
-    if (Number(confirmCount) !== signups.length) {
-      return res.status(409).json({
-        error: 'recipient count mismatch — re-check the list and send again',
+    if (req.method === 'GET') {
+      const audience = req.query?.audience === 'afterload' ? 'afterload' : 'all';
+      const signups = await listSignups(redis, audience);
+      const everyone = await listSignups(redis, 'all');
+      return res.status(200).json({
         audience,
         recipients: signups.length,
+        emails: signups.map((s) => s.email),
+        shopOptIns: everyone.filter((s) => s.afterload === true).length,
+        total: everyone.length,
       });
     }
 
-    let sent = 0; const failed = [];
-    for (const s of signups) {
-      // sequential on purpose: a beta list is small and rate limits are real
-      const ok = await sendOne({ key, from, replyTo, to: s.email, subject, body });
-      if (ok) sent++; else failed.push(s.email);
-    }
-    return res.status(200).json({ audience, sent, failed });
-  }
+    if (req.method === 'POST') {
+      const { subject, body, confirmCount, testTo, audience: aud } = req.body || {};
+      const audience = aud === 'afterload' ? 'afterload' : 'all';
+      if (!String(subject || '').trim() || !String(body || '').trim()) {
+        return res.status(400).json({ error: 'subject and body are required' });
+      }
+      const key = env.RESEND_API_KEY;
+      const from = env.INVITE_FROM;
+      if (!key || !from) return res.status(503).json({ error: 'mail not configured' });
+      const replyTo = env.REPLY_TO || '';
+      const appUrl = env.APP_URL || APP_URL;
+      // each recipient's own link: a token for their address, never the address
+      const linkFor = (email) => unsubUrl(appUrl, email, env.ADMIN_TOKEN);
 
-  res.setHeader('Allow', 'GET, POST');
-  return res.status(405).end();
+      // dry run to one address first — the only way to see it as a tester will
+      if (testTo) {
+        const ok = await sendOne({ key, from, replyTo, to: String(testTo), subject, body, unsub: linkFor(String(testTo)), fetchFn });
+        return res.status(ok ? 200 : 502).json({ test: true, sent: ok ? 1 : 0 });
+      }
+
+      const signups = await listSignups(redis, audience);
+      if (Number(confirmCount) !== signups.length) {
+        return res.status(409).json({
+          error: 'recipient count mismatch — re-check the list and send again',
+          audience,
+          recipients: signups.length,
+        });
+      }
+
+      let sent = 0; const failed = [];
+      for (const s of signups) {
+        // sequential on purpose: a beta list is small and rate limits are real
+        const ok = await sendOne({ key, from, replyTo, to: s.email, subject, body, unsub: linkFor(s.email), fetchFn });
+        if (ok) sent++; else failed.push(s.email);
+      }
+      return res.status(200).json({ audience, sent, failed });
+    }
+
+    res.setHeader('Allow', 'GET, POST');
+    return res.status(405).end();
+  };
 }
+
+export default createBroadcastHandler({ redis: storeRedis, configured: storeConfigured });

@@ -1,7 +1,10 @@
 /* Funnel analytics. Counters only — no cookies, no profiles, nothing that
-   identifies a person. Unique visitors go through a HyperLogLog keyed by a
-   salted hash that rotates daily, so the same device can't be followed from
-   one day to the next and the raw IP is never stored anywhere.
+   identifies a person. Unique visitors are counted in one HyperLogLog per
+   day, fed a salted hash of the device (see visitorHash). The salt does NOT
+   rotate (corrected 12 Dec 2026; this said it did): the hash stays the same
+   across days so a returning visitor isn't counted twice. A HyperLogLog keeps
+   only a count estimate, never the hashes put into it, and the raw IP is
+   never stored anywhere. Each day's counters expire after 90 days.
 
    What it answers: how many people saw /join, how many signed up, how many
    actually opened the app, and how many reached the moments that matter —

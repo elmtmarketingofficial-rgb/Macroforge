@@ -7,6 +7,18 @@ import { createHash } from 'node:crypto';
 export const CODE_RE = /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
 export const MAX_BYTES = 900_000;
 
+/* The sync code is the whole account, and query strings land in request
+   logs, so a pull sends it in this header (src/lib/sync.ts SYNC_CODE_HEADER;
+   Node lowercases header names). The ?code= form is still read, after the
+   header, for copies of the app cached before 12 Dec 2026; ROADMAP.md says
+   when it can be removed. */
+export const CODE_HEADER = 'x-sync-code';
+export const pullCodeOf = (req) => {
+  const h = req && req.headers ? req.headers[CODE_HEADER] : '';
+  const q = req && req.query ? req.query.code : '';
+  return String((Array.isArray(h) ? h[0] : h) || (Array.isArray(q) ? q[0] : q) || '').toUpperCase();
+};
+
 /** The member's storage key. The raw code never leaves this function. */
 export const syncKeyOf = (code) => createHash('sha256').update(String(code)).digest('hex').slice(0, 32);
 export const keysOf = (h) => ({ rev: `mf:sync:${h}:rev`, data: `mf:sync:${h}:data` });

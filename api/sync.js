@@ -8,9 +8,12 @@
      (see carryOver), so an old cached app that has never heard of trainer
      assignments cannot wipe them by syncing.
    - Deleting the synced copy also ends every trainer link and the member's
-     Elite status (api/_elite-core.js endMember). */
+     Elite status (api/_elite-core.js endMember).
+
+   12 Dec 2026: a pull carries the code in the X-Sync-Code header, never the
+   URL (api/_sync-core.js pullCodeOf). The old ?code= form is still read. */
 import { configured as storeConfigured, redis as storeRedis } from './_store.js';
-import { CODE_RE, MAX_BYTES, keysFor, syncKeyOf, CAS_LUA, carryOver, sendsEveryKey } from './_sync-core.js';
+import { CODE_RE, MAX_BYTES, keysFor, syncKeyOf, CAS_LUA, carryOver, sendsEveryKey, pullCodeOf } from './_sync-core.js';
 import { createElite } from './_elite-core.js';
 
 export function createSyncHandler({ redis, configured, onDelete }) {
@@ -18,7 +21,9 @@ export function createSyncHandler({ redis, configured, onDelete }) {
     if (!configured) return res.status(503).json({ error: 'storage not configured' });
 
     if (req.method === 'GET') {
-      const code = String((req.query && req.query.code) || '').toUpperCase();
+      // every code pulls from the same URL now, so no cache may ever answer for another
+      res.setHeader('Cache-Control', 'no-store');
+      const code = pullCodeOf(req);
       if (!CODE_RE.test(code)) return res.status(400).json({ error: 'bad code' });
       const sinceRev = Number((req.query && req.query.sinceRev) ?? -1);
       const k = keysFor(code);

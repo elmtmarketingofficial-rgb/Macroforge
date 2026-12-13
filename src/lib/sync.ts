@@ -114,3 +114,82 @@ export function planPull(base: SyncPayload | null | undefined, rev: number): { s
 export function shouldMerge(remote: { rev: number; data?: any; unchanged?: boolean }, rev: number, full: boolean): boolean {
   return !remote.unchanged && !!remote.data && (remote.rev > rev || (full && remote.rev === rev));
 }
+
+/* ---- the code never goes in a URL (12 Dec 2026) ----
+   The sync code is the whole account, and a query string ends up in request
+   logs. A pull sends it in this header instead; a push and a delete already
+   carry it in the JSON body. api/sync.js still accepts the old ?code= form
+   from copies of the app cached before this change: see ROADMAP.md for when
+   that can go. Because every code now pulls from the same URL, the request
+   says no-store so a browser cache can never answer one code with another's. */
+export const SYNC_CODE_HEADER = 'X-Sync-Code';
+
+/** The request a device makes to pull the synced copy. */
+export function pullRequest(code: string, sinceRev: number): { url: string; init: RequestInit } {
+  return {
+    url: `/api/sync?sinceRev=${encodeURIComponent(String(sinceRev))}`,
+    init: { method: 'GET', headers: { [SYNC_CODE_HEADER]: code }, cache: 'no-store' },
+  };
+}
+
+export type SyncMeta = { code: string; rev: number; base: SyncPayload; at?: number };
+type FetchLike = (url: string, init?: any) => Promise<{ ok: boolean; status: number; json(): Promise<any> }>;
+export type SyncRoundResult =
+  | { kind: 'stopped' }
+  | { kind: 'conflict'; merged: SyncPayload | null }
+  | { kind: 'done'; merged: SyncPayload | null; meta: SyncMeta };
+
+/** One pull, merge and push for a device: App.jsx's doSync without React.
+ *  `stillLinked` is asked after every network call. When it says no (the
+ *  device was unlinked or cleared while the round was out), the round stops
+ *  and hands nothing back, so it can neither restore the link nor push.
+ *  'conflict' means another device pushed first: pull again and re-merge. */
+export async function syncRound({ meta, payload, fetchFn, stillLinked = () => true }: {
+  meta: SyncMeta; payload: SyncPayload; fetchFn: FetchLike; stillLinked?: () => boolean;
+}): Promise<SyncRoundResult> {
+  let rev = meta.rev || 0;
+  let base = meta.base || {};
+  let current = payload;
+  let merged: SyncPayload | null = null;
+  // a snapshot from before a store existed pulls the whole copy once (see planPull)
+  const pull = planPull(base, rev);
+  const req = pullRequest(meta.code, pull.sinceRev);
+  const res = await fetchFn(req.url, req.init);
+  if (!stillLinked()) return { kind: 'stopped' };
+  if (!res.ok) throw new Error(`sync server ${res.status}`);
+  const remote = await res.json();
+  if (!stillLinked()) return { kind: 'stopped' };
+  if (remote.rev === 0 && rev > 0) throw new Error('synced copy was deleted on the server');
+  if (shouldMerge(remote, rev, pull.full)) {
+    merged = threeWayMerge(base, current, remote.data);
+    current = merged; rev = remote.rev; base = remote.data;
+  }
+  if (!payloadsEqual(current, base)) {
+    const pres = await fetchFn('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: meta.code, baseRev: rev, data: current }) });
+    if (!stillLinked()) return { kind: 'stopped' };
+    if (pres.status === 409) return { kind: 'conflict', merged };
+    if (!pres.ok) throw new Error(`sync push ${pres.status}`);
+    const pj = await pres.json();
+    if (!stillLinked()) return { kind: 'stopped' };
+    rev = pj.rev; base = current;
+  }
+  return { kind: 'done', merged, meta: { code: meta.code, rev, base, at: Date.now() } };
+}
+
+/** "Clear this device" (12 Dec 2026), in the only safe order. Before this,
+ *  clearing emptied every store and kept the link, so the next sync pushed the
+ *  empty stores: the merge read that as "everything deleted" and the wipe
+ *  reached the synced copy and every linked device.
+ *  1. unlink: synchronous; a round already out stops (syncRound's
+ *     stillLinked) and no new round starts without a code;
+ *  2. saveUnlink: the unlink is written to storage before anything is wiped,
+ *     so a reload part-way through can never find empty stores still linked;
+ *  3. wipe.
+ *  If the unlink cannot be saved, nothing is wiped and the error is thrown. */
+export async function clearThisDevice({ unlink, saveUnlink, wipe }: {
+  unlink: () => void; saveUnlink: () => Promise<unknown>; wipe: () => void;
+}): Promise<void> {
+  unlink();
+  await saveUnlink();
+  wipe();
+}

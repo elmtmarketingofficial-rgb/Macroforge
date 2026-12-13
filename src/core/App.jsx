@@ -24,12 +24,13 @@ const nameMatches = (name, q) => {
 import { generatePlan, takeFromPantry, returnToPantry, reconcileTaken, recipeConsumption } from '../lib/planner';
 import { remainingGap } from '../lib/pyramid';
 import { DEFAULT_MEALS, DEFAULT_SHOPPING, addMeal, kindForTime, migrateMeals, minutesOf, slotsOf, dueMealReminders, dueNudges, dueShoppingReminder, fireKey } from '../lib/reminders';
-import { makeSyncCode, normSyncCode, threeWayMerge, joinMerge, payloadsEqual, planPull, shouldMerge, SYNC_STORES } from '../lib/sync';
+import { makeSyncCode, normSyncCode, joinMerge, payloadsEqual, SYNC_STORES, pullRequest, syncRound, clearThisDevice } from '../lib/sync';
 import { resolveTargets, describeAccess, memberStamp, newFromTrainers, newsLine } from '../lib/elite.js';
 import { makeStarterLibrary, upgradeStarterLibrary, mergeStarterLibrary, STARTER_FOODS, STARTER_RECIPES } from '../lib/starter';
 import { trackOnce, trackDaily, hasFired } from '../lib/track';
 import { groupByAisle, aisleForCategory } from '../lib/aisles';
 import { storage } from '../storage';
+import { ageProblem, clearDeviceText, MIN_AGE } from '../lib/privacy';
 
 /* Barcode scanner loads lazily — camera + decoder stay out of the main bundle */
 const Scanner = React.lazy(() => import('./Scanner.jsx'));
@@ -1525,7 +1526,8 @@ function GoalWizard({ open, onClose, settings, setSettings, seedTdee, stamp = ()
   const [rate, setRate] = useState(settings.coach?.rate ?? (settings.unit === 'kg' ? 0.45 : 1));
   const unit = settings.unit || 'lb';
   const tdee = seedTdee || mifflin({ sex, age, heightCm, weight, unit, activity });
-  const sugg = tdee > 0 && num(weight) > 0 ? suggestMacros({ tdee, goalType, rate, trendWeight: num(weight), unit }) : null;
+  const ageErr = ageProblem(age); // ages 13 and over; an age under 13 is never saved
+  const sugg = !ageErr && tdee > 0 && num(weight) > 0 ? suggestMacros({ tdee, goalType, rate, trendWeight: num(weight), unit }) : null;
   const apply = () => {
     if (!sugg) return;
     setSettings((s) => ({
@@ -1554,7 +1556,7 @@ function GoalWizard({ open, onClose, settings, setSettings, seedTdee, stamp = ()
         <div><Label>Goal</Label><div className="mt-1"><Select value={goalType} onChange={setGoalType} options={['cut', 'maintain', 'gain']} labels={['Cut (lose)', 'Maintain', 'Gain (build)']} /></div></div>
         <div><Label>Rate ({unit}/week)</Label><div className="mt-1"><NumField value={rate} onChange={setRate} align="center" /></div></div>
       </div>
-      {sugg ? (
+      {ageErr ? <div className="text-xs mb-3" style={{ color: T.orange }}>{ageErr}</div> : sugg ? (
         <div className="rounded-xl p-3 mb-3" style={{ background: T.bg, border: `1px solid ${T.borderHi}` }}>
           <div className="flex items-center justify-between mb-2">
             <Label>Suggested targets</Label>
@@ -2147,7 +2149,7 @@ function EmailPrompt({ onDismiss, onKeyRedeemed, inModal, accessLine }) {
       });
       const d = await r.json();
       if (d.ok) { try { localStorage.setItem('mf2_key', k); } catch {} onKeyRedeemed(); return; }
-      setState(''); setErr(d.error === 'this invite has been used on too many devices' ? d.error : 'That key isn’t valid. Check the email it came in.');
+      setState(''); setErr('That key isn’t valid. Check the email it came in.');
     } catch {
       setState(''); setErr('Couldn’t reach the server — check your connection.');
     }
@@ -2173,7 +2175,7 @@ function EmailPrompt({ onDismiss, onKeyRedeemed, inModal, accessLine }) {
         </div>
       )}
       <div className="text-xs mb-3" style={{ color: T.muted, lineHeight: 1.55 }}>
-        Add your email for beta updates, and to lift photo scans from 3 a day to 30. Optional — the app works the same either way{accessLine ? <>. {accessLine}</> : ', and your food data stays on this device.'}
+        Add your email for beta updates, and to lift photo scans from 3 a day to 30. Optional — the app works the same either way, and every email has an unsubscribe link.{accessLine ? <> {accessLine}</> : null}
       </div>
       <div className="flex gap-2">
         <input value={email} onChange={(e) => setEmail(e.target.value)} type="email" inputMode="email" autoComplete="email" placeholder="you@example.com"
@@ -2457,6 +2459,28 @@ function SyncModal({ open, onClose, meta, status, onCreate, onJoin, onSyncNow, o
     </Modal>
   );
 }
+/* "Clear this device": says exactly what will happen (src/lib/privacy.ts
+   clearDeviceText) and keeps deleting the synced copy a separate step, done
+   in Device sync with its own confirm. */
+function ClearDeviceModal({ open, onClose, onConfirm, syncLinked, trainerOnDevice, onDeleteSyncedCopy }) {
+  const lines = clearDeviceText({ syncLinked, trainerOnDevice });
+  return (
+    <Modal open={open} onClose={onClose} title="Clear this device" icon={<Trash2 size={16} style={{ color: '#ff8a8a' }} />}>
+      {lines.map((l, i) => (
+        <div key={i} className="text-xs mb-2.5" style={{ color: i === 0 ? T.text : T.muted, lineHeight: 1.6 }}>{l}</div>
+      ))}
+      <div className="flex gap-2 mt-3">
+        <button onClick={() => { onConfirm(); onClose(); }} className="flex-1 rounded-lg py-2.5 text-sm" style={{ background: 'transparent', border: '1px solid rgba(255,107,107,0.55)', color: '#ff8a8a', fontWeight: 700 }}>Clear this device</button>
+        <button onClick={onClose} className="flex-1 rounded-lg py-2.5 text-sm" style={{ background: T.panel2, border: `1px solid ${T.border}`, color: T.muted, fontWeight: 700 }}>Cancel</button>
+      </div>
+      {syncLinked && (
+        <button onClick={onDeleteSyncedCopy} className="w-full text-xs mt-3 py-1.5" style={{ color: T.faint }}>
+          Delete the synced copy instead? <span style={{ color: T.muted, fontWeight: 700 }}>Device sync → Delete synced copy</span>
+        </button>
+      )}
+    </Modal>
+  );
+}
 function FeedbackModal({ open, onClose }) {
   const [msg, setMsg] = useState('');
   const [email, setEmail] = useState('');
@@ -2518,7 +2542,7 @@ function SettingsModal({ open, onClose, onManageLibrary, onManageRecipes, onMana
         <Row icon={<Upload size={18} />} label="Import data (JSON)" sub="Restore a v1 or v2 backup" onClick={() => fileRef.current && fileRef.current.click()} />
         <input ref={fileRef} type="file" accept="application/json,.json" style={{ display: 'none' }} onChange={(e) => { const f = e.target.files && e.target.files[0]; if (f) onImport(f); e.target.value = ''; }} />
         <Row icon={<Copy size={18} />} label={copied ? 'Copied to clipboard!' : 'Copy shopping list'} sub="Plain text of unbought items" onClick={() => { onCopyList(); setCopied(true); setTimeout(() => setCopied(false), 1800); }} />
-        <Row icon={<Trash2 size={18} />} danger label={confirm ? 'Tap again to confirm — this erases everything' : 'Clear all data'} sub={`${logCount} log entries + plans, workouts, weights, foods`} onClick={() => { if (confirm) { onClearAll(); onClose(); } else { setConfirm(true); setTimeout(() => setConfirm(false), 3500); } }} />
+        <Row icon={<Trash2 size={18} />} danger label="Clear this device" sub={`${logCount} log entries + plans, workouts, weights, foods`} onClick={() => { onClose(); onClearAll(); }} />
       </div>
       <div className="flex items-center gap-1.5 mt-4 justify-center"><span style={{ width: 7, height: 7, borderRadius: 999, background: storageAvailable ? T.lime : T.orange }} /><span className="text-xs" style={{ color: T.faint }}>{storageAvailable ? 'Data auto-saves on this device' : 'Storage unavailable — session only'}</span></div>
       {accessLine && <div className="text-xs mt-1.5 text-center" style={{ color: T.faint, lineHeight: 1.5 }}>{accessLine}</div>}
@@ -2542,7 +2566,8 @@ function OnboardingModal({ open, onDone, settings, setSettings, onAddStarterPack
   const [p, setP] = useState(''); const [c, setC] = useState(''); const [f, setF] = useState('');
   const [packAdded, setPackAdded] = useState(false);
   const tdee = mifflin({ sex, age, heightCm, weight, unit, activity });
-  const sugg = tdee > 0 && num(weight) > 0 ? suggestMacros({ tdee, goalType, rate, trendWeight: num(weight), unit }) : null;
+  const ageErr = ageProblem(age); // ages 13 and over; an age under 13 is never saved
+  const sugg = !ageErr && tdee > 0 && num(weight) > 0 ? suggestMacros({ tdee, goalType, rate, trendWeight: num(weight), unit }) : null;
   const manualOk = num(p) > 0 || num(c) > 0 || num(f) > 0;
   const applyCalc = () => {
     if (!sugg) return;
@@ -2581,7 +2606,7 @@ function OnboardingModal({ open, onDone, settings, setSettings, onAddStarterPack
           </div>
           <InstallCard compact />
           <div className="rounded-xl p-3 mb-4" style={{ background: T.bg, border: `1px dashed ${T.borderHi}` }}>
-            <div className="text-xs" style={{ color: T.muted, lineHeight: 1.55 }}>Two minutes of setup and the whole thing works. {accessLine ? <>No account, no password. {accessLine}</> : 'Everything lives on this device — no account, no password.'}</div>
+            <div className="text-xs" style={{ color: T.muted, lineHeight: 1.55 }}>Two minutes of setup and the whole thing works. No account, no password. For ages {MIN_AGE} and over. {accessLine || 'What you log is kept on this device. Food search, photo scans and sync send data off it only when you use them.'}</div>
           </div>
           <PrimaryBtn onClick={() => setStep(1)} full>Set it up <ArrowRight size={15} /></PrimaryBtn>
           <Dots />
@@ -2609,7 +2634,7 @@ function OnboardingModal({ open, onDone, settings, setSettings, onAddStarterPack
                 <div><Label>Goal</Label><div className="mt-1"><Select value={goalType} onChange={setGoalType} options={['cut', 'maintain', 'gain']} labels={['Lose', 'Maintain', 'Gain']} /></div></div>
                 <div><Label>Rate ({unit}/wk)</Label><div className="mt-1"><NumField value={rate} onChange={setRate} align="center" /></div></div>
               </div>
-              {sugg ? (
+              {ageErr ? <div className="text-xs mb-3" style={{ color: T.orange }}>{ageErr}</div> : sugg ? (
                 <div className="rounded-xl p-3 mb-3" style={{ background: T.bg, border: `1px solid ${T.borderHi}` }}>
                   <div className="flex items-center justify-between mb-2"><Label>Suggested</Label><span style={{ ...mono, fontSize: 14, color: T.lime, fontWeight: 700 }}>{sugg.kcal} kcal</span></div>
                   <div className="flex items-center justify-between" style={{ ...mono, fontSize: 12 }}>
@@ -2679,7 +2704,7 @@ function OnboardingModal({ open, onDone, settings, setSettings, onAddStarterPack
       {step === 4 && (
         <>
           <div className="text-sm mb-3" style={{ color: T.muted, lineHeight: 1.6 }}>
-            {accessLine ? `${accessLine} ` : 'Your log lives on this device only. '}Create a <b style={{ color: T.text }}>sync code</b> and your phone and computer share one history — it's also your backup if this device ever gets wiped.
+            {accessLine ? `${accessLine} ` : syncCode ? '' : 'Your log lives on this device only. '}Create a <b style={{ color: T.text }}>sync code</b> and your phone and computer share one history, kept on MacroForge's server — it's also your backup if this device ever gets wiped.
           </div>
           {syncCode ? (
             <div className="rounded-xl p-3.5 mb-3 text-center" style={{ background: T.bg, border: `1px solid ${T.borderHi}` }}>
@@ -2748,6 +2773,7 @@ export default function App() {
   const [reportsOpen, setReportsOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [clearOpen, setClearOpen] = useState(false);
   const [syncStatus, setSyncStatus] = useState({ busy: false, error: '' });
   const [adminToken, setAdminToken] = useState(() => { try { return localStorage.getItem('mf2_adminToken') || ''; } catch { return ''; } });
   const [notice, setNotice] = useState('');
@@ -3027,37 +3053,26 @@ export default function App() {
   const syncRef = useRef({});
   syncRef.current = { meta: syncMeta, payload: syncPayload, ready };
   const syncBusy = useRef(false);
+  /* Bumped whenever this device leaves sync (unlink, delete, clear). A round
+     already out when that happens stops at its next step and can neither push
+     nor put the link back (syncRound's stillLinked). */
+  const syncEpoch = useRef(0);
   const doSync = async () => {
     const { meta, payload, ready: ok } = syncRef.current;
     if (!ok || !meta || !meta.code || syncBusy.current) return;
     syncBusy.current = true;
+    const epoch = syncEpoch.current;
+    const stillLinked = () => syncEpoch.current === epoch;
     setSyncStatus({ busy: true, error: '' });
     try {
-      let rev = meta.rev || 0;
-      let base = meta.base || {};
-      let current = payload;
-      // a snapshot from before a store existed pulls the whole copy once (see planPull)
-      const pull = planPull(base, rev);
-      const res = await fetch(`/api/sync?code=${encodeURIComponent(meta.code)}&sinceRev=${pull.sinceRev}`);
-      if (!res.ok) throw new Error(`sync server ${res.status}`);
-      const remote = await res.json();
-      if (remote.rev === 0 && rev > 0) throw new Error('synced copy was deleted on the server');
-      if (shouldMerge(remote, rev, pull.full)) {
-        const merged = threeWayMerge(base, current, remote.data);
-        applyPayload(merged);
-        current = merged; rev = remote.rev; base = remote.data;
-      }
-      if (!payloadsEqual(current, base)) {
-        const pres = await fetch('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: meta.code, baseRev: rev, data: current }) });
-        if (pres.status === 409) { syncBusy.current = false; setTimeout(doSync, 1200); return; } // raced another device — re-pull & re-merge
-        if (!pres.ok) throw new Error(`sync push ${pres.status}`);
-        const pj = await pres.json();
-        rev = pj.rev; base = current;
-      }
-      setSyncMeta({ code: meta.code, rev, base, at: Date.now() });
+      const r = await syncRound({ meta, payload, fetchFn: (u, i) => fetch(u, i), stillLinked });
+      if (r.kind === 'stopped') return;
+      if (r.merged) applyPayload(r.merged);
+      if (r.kind === 'conflict') { syncBusy.current = false; setTimeout(doSync, 1200); return; } // raced another device — re-pull & re-merge
+      setSyncMeta(r.meta);
       setSyncStatus({ busy: false, error: '' });
     } catch (e) {
-      setSyncStatus({ busy: false, error: String((e && e.message) || e) });
+      if (stillLinked()) setSyncStatus({ busy: false, error: String((e && e.message) || e) });
     } finally {
       syncBusy.current = false;
     }
@@ -3086,10 +3101,13 @@ export default function App() {
   const syncJoin = async (input) => {
     const code = normSyncCode(input);
     if (!code) return 'That doesn’t look like a sync code — it’s 16 characters like ABCD-EFGH-JKMN-PQRS.';
+    const epoch = syncEpoch.current; // a clear or unlink while this is out wins
     try {
-      const res = await fetch(`/api/sync?code=${encodeURIComponent(code)}&sinceRev=-1`);
+      const pr = pullRequest(code, -1);
+      const res = await fetch(pr.url, pr.init);
       if (!res.ok) return `Sync server error (${res.status}) — try again.`;
       const remote = await res.json();
+      if (syncEpoch.current !== epoch) return 'This device left sync while linking — try again.';
       if (!remote.rev || !remote.data) return 'No synced data found for that code — double-check it on the other device.';
       const merged = joinMerge(syncRef.current.payload, remote.data); // the account's settings win; records union
       applyPayload(merged);
@@ -3099,12 +3117,23 @@ export default function App() {
       return null;
     } catch (e) { return 'Couldn’t reach the sync server — check your connection.'; }
   };
-  const syncUnlink = () => { setSyncMeta(null); setSyncStatus({ busy: false, error: '' }); };
+  /* Leaving sync takes effect at once, not at the next render: the epoch stops
+     a round that is already out, and syncRef stops a timer that fires before
+     React re-renders from starting one with the old code. */
+  const syncUnlink = () => {
+    syncEpoch.current += 1;
+    syncRef.current = { ...syncRef.current, meta: null };
+    setSyncMeta(null);
+    setSyncStatus({ busy: false, error: '' });
+  };
   const syncDeleteRemote = async () => {
     const meta = syncRef.current.meta;
     if (!meta?.code) return;
     const hadElite = !!(elite && (elite.active || (elite.links || []).length));
-    try { await fetch('/api/sync', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: meta.code }) }); } catch {}
+    // only say it is deleted once the server says so: offline, nothing changes
+    let deleted = false;
+    try { deleted = (await fetch('/api/sync', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: meta.code }) })).ok; } catch {}
+    if (!deleted) { setNotice('Couldn’t delete the synced copy — check your connection and try again. Nothing was changed.'); return; }
     syncUnlink();
     setEliteState(null);
     setNotice(hadElite ? 'Synced copy deleted, Elite and trainer links ended — data stays on each device.' : 'Synced copy deleted — data stays on each device.');
@@ -3115,10 +3144,12 @@ export default function App() {
   const refreshElite = async (given) => {
     const code = (typeof given === 'string' && given) || syncRef.current.meta?.code;
     if (!code) return null;
+    const epoch = syncEpoch.current; // a device that left sync meanwhile keeps no Elite state for the old code
     try {
       const r = await fetch('/api/elite', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'member.status', code }) });
       if (!r.ok) return null;
       const d = await r.json();
+      if (syncEpoch.current !== epoch) return null;
       const next = { code, active: !!d.elite?.active, since: d.elite?.since || null, until: d.elite?.until || null, links: Array.isArray(d.links) ? d.links : [], agents: Array.isArray(d.agents) ? d.agents : [], at: Date.now() };
       setEliteState(next);
       return next;
@@ -3181,15 +3212,49 @@ export default function App() {
     const text = groceries.filter((g) => !g.checked).map((g) => `- ${g.name}${g.unitLabel === 'g' ? ` ${round(num(g.qty))}g` : num(g.qty) !== 1 ? ` x${round(num(g.qty))}` : ''}`).join('\n') || '(list empty)';
     try { navigator.clipboard && navigator.clipboard.writeText(text); } catch (e) {}
   };
-  const clearAll = () => {
-    setSettings(DEFAULT_SETTINGS); setFoods([]); setRecipes([]); setLog([]); setPlan([]); setGroceries([]);
-    setPantry([]); setWater([]); setUnknownScans([]); setWorkouts([]); setRoutines([]); setWeights([]);
-    setAssignments([]); setChatLog([]);
-    // the trainer key opens every client's data: "erases everything" includes it
-    setTrainerAcct(null); setEliteState(null);
-    setTrainerSeen('');
-    try { localStorage.removeItem('mf2_trainerSeen'); } catch {}
-    setSeedState(''); setSeedVersion(0); setOnboarded(false); // a true fresh start, onboarding included
+  /* The server keeps this device's reminder schedule and, for Elite, which
+     member it belongs to. A cleared device takes itself off both, the same way
+     turning reminders off does, so nothing keeps arriving for data that is gone. */
+  const dropPushSubscription = async () => {
+    try { localStorage.removeItem('mf2_pushMember'); localStorage.removeItem('mf2_fired'); } catch {}
+    pushMemberCode = null;
+    try {
+      if (!('serviceWorker' in navigator)) return;
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = reg ? await reg.pushManager.getSubscription() : null;
+      if (!sub) return;
+      await fetch('/api/push/subscribe', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint: sub.endpoint }) }).catch(() => {});
+      await sub.unsubscribe();
+    } catch {}
+  };
+  /* "Clear this device" (12 Dec 2026). The device leaves sync BEFORE anything
+     is emptied (src/lib/sync.ts clearThisDevice). Until then it kept its sync
+     code, so the next sync pushed the empty stores and the merge deleted every
+     record from the synced copy and from every linked device. Deleting the
+     synced copy is a separate choice: Device sync → Delete synced copy. */
+  const clearAll = async () => {
+    const wasLinked = !!syncRef.current.meta?.code;
+    try {
+      await clearThisDevice({
+        unlink: syncUnlink,
+        saveUnlink: () => storage.set('mf2_sync', 'null', false),
+        wipe: () => {
+          setSettings(DEFAULT_SETTINGS); setFoods([]); setRecipes([]); setLog([]); setPlan([]); setGroceries([]);
+          setPantry([]); setWater([]); setUnknownScans([]); setWorkouts([]); setRoutines([]); setWeights([]);
+          setAssignments([]); setChatLog([]);
+          // the trainer key opens every client's data: clearing the device includes it
+          setTrainerAcct(null); setEliteState(null);
+          setTrainerSeen('');
+          try { localStorage.removeItem('mf2_trainerSeen'); } catch {}
+          setSeedState(''); setSeedVersion(0); setOnboarded(false); // a true fresh start, onboarding included
+        },
+      });
+    } catch {
+      setNotice(wasLinked ? 'Couldn’t clear this device. It has left sync, and nothing was erased.' : 'Couldn’t clear this device — nothing was erased.');
+      return;
+    }
+    await dropPushSubscription();
+    setNotice(wasLinked ? 'This device is cleared and has left sync. Your synced copy and other devices still have everything.' : 'This device is cleared.');
   };
   const tabs = [
     { id: 'today', label: 'Today', Icon: CalendarDays },
@@ -3221,7 +3286,6 @@ export default function App() {
   return (
     <div className="min-h-screen w-full" style={{ background: `radial-gradient(130% 75% at 50% -8%, ${T.limeDim}, transparent 55%), ${T.bg}`, color: T.text, fontFamily: "'Archivo', system-ui, sans-serif" }}>
       <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Anton&family=Archivo:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
         * { -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
         input::placeholder { color: #50505a; }
         input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
@@ -3318,7 +3382,7 @@ export default function App() {
         onSendFeedback={() => { setSettingsOpen(false); setFeedbackOpen(true); }}
         onGetUpdates={invited ? null : () => { setSettingsOpen(false); setEmailOpen(true); }}
         onViewReports={() => { setSettingsOpen(false); setReportsOpen(true); }} hasAdmin={!!adminToken}
-        onExport={exportData} onImport={importFile} onCopyList={copyList} onClearAll={clearAll}
+        onExport={exportData} onImport={importFile} onCopyList={copyList} onClearAll={() => setClearOpen(true)}
         onAddStarterPack={() => { setSettingsOpen(false); addStarterPack(); }}
         foodCount={foods.length} recipeCount={recipes.length} logCount={log.length}
         onElite={() => { setSettingsOpen(false); setEliteOpen(true); }}
@@ -3334,6 +3398,9 @@ export default function App() {
         onCreate={syncCreate} onJoin={syncJoin} onSyncNow={doSync} onUnlink={syncUnlink} onDeleteRemote={syncDeleteRemote}
         accessLine={accessLine} eliteOn={!!(elite && (elite.active || elite.since || (elite.links || []).length))} />
       <FeedbackModal open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
+      <ClearDeviceModal open={clearOpen} onClose={() => setClearOpen(false)} onConfirm={clearAll}
+        syncLinked={!!syncMeta?.code} trainerOnDevice={!!trainerAcct}
+        onDeleteSyncedCopy={() => { setClearOpen(false); setSyncOpen(true); }} />
       <Modal open={emailOpen} onClose={() => setEmailOpen(false)} title="Updates & photo scans" icon={<Bell size={16} style={{ color: T.lime }} />}>
         <EmailPrompt inModal onDismiss={() => setEmailOpen(false)} onKeyRedeemed={() => { setInvited(true); setEmailOpen(false); }} accessLine={accessLine} />
       </Modal>

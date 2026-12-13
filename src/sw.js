@@ -1,5 +1,5 @@
-/* Custom service worker (injectManifest): precache + font caching as before,
-   plus Web Push handlers so reminders arrive with the app closed. */
+/* Custom service worker (injectManifest): precache + font caching, plus Web
+   Push handlers so reminders arrive with the app closed. */
 import { precacheAndRoute, cleanupOutdatedCaches } from 'workbox-precaching';
 import { registerRoute } from 'workbox-routing';
 import { CacheFirst } from 'workbox-strategies';
@@ -12,13 +12,19 @@ clientsClaim();
 precacheAndRoute(self.__WB_MANIFEST);
 cleanupOutdatedCaches();
 
+/* Fonts are served from this site since 12 Dec 2026 (src/fonts.css); they
+   used to come from Google. Cached the same way once used. The old Google
+   copies are never read again, so their cache is dropped. */
 registerRoute(
-  /^https:\/\/fonts\.(googleapis|gstatic)\.com\/.*/i,
+  ({ request, url }) => url.origin === self.location.origin && request.destination === 'font',
   new CacheFirst({
-    cacheName: 'google-fonts',
+    cacheName: 'fonts',
     plugins: [new ExpirationPlugin({ maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 365 })],
   }),
 );
+self.addEventListener('activate', (event) => {
+  event.waitUntil(caches.delete('google-fonts').catch(() => {}));
+});
 
 self.addEventListener('push', (event) => {
   let data = {};

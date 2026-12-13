@@ -16,3 +16,6 @@ nul
 
 # screenshots from test/browser/elite-walkthrough.mjs
 elite-screens/
+
+# screenshots from test/browser/privacy-walkthrough.mjs
+privacy-screens/

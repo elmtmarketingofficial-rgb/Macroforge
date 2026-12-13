@@ -1,16 +1,17 @@
 /* Beta signups from the landing page. One row per email; read back with the
    admin token alongside unknown-food reports. New signups get the invite
    emailed immediately — cold traffic goes cold within the hour. */
-import { configured, redis } from './_store.js';
+import { configured as storeConfigured, redis as storeRedis } from './_store.js';
 import { record } from './track.js';
 import { keyFor } from './invite.js';
+import { unsubUrl, unsubHeaders, unsubscribe, unsubPage, UNSUB_PAGE_HEADERS, TOKEN_RE } from './_unsub.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const APP_URL = process.env.APP_URL || 'https://macroforge-v2.vercel.app';
 
 const SUBJECT = "You're in — MacroForge beta";
 
-const inviteText = (link, key) => `Thanks for jumping on the beta.
+const inviteText = (link, key, unsub) => `Thanks for jumping on the beta.
 
 MacroForge is a macro tracker that starts where your week actually starts: the grocery store. It builds your meal plan from the food you'll actually have, and while you're shopping you can scan a barcode and find out whether that item is worth buying for the week you're having.
 
@@ -37,9 +38,12 @@ Feedback goes straight to me from inside the app: Settings, then Send feedback. 
 
 It's early, so expect rough edges. Free now, free for the whole beta.
 
-— Ethan`;
+— Ethan
 
-const inviteHtml = (link, key) => `<!doctype html><html><body style="margin:0;padding:0;background:#0c0c0e;">
+—
+Don't want these emails? Unsubscribe: ${unsub}`;
+
+const inviteHtml = (link, key, unsub) => `<!doctype html><html><body style="margin:0;padding:0;background:#0c0c0e;">
 <div style="max-width:560px;margin:0 auto;padding:32px 24px;background:#0c0c0e;color:#f3f3f1;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;line-height:1.6;">
   <div style="font-size:26px;font-weight:800;letter-spacing:1px;color:#f3f3f1;">MACROFORGE</div>
   <div style="font-size:13px;color:#8c8c96;margin-bottom:26px;">fuel &middot; plan &middot; train &middot; adapt</div>
@@ -63,26 +67,32 @@ const inviteHtml = (link, key) => `<!doctype html><html><body style="margin:0;pa
   <p style="color:#c9c9cf;margin:0 0 22px;">Feedback goes straight to me inside the app: <b style="color:#f3f3f1;">Settings &rarr; Send feedback</b>. Bugs, confusion, anything that annoys you — the annoying stuff is the most useful thing you can send.</p>
 
   <p style="color:#5b5b65;font-size:13px;margin:0;border-top:1px solid #27272f;padding-top:18px;">It's early, so expect rough edges. Free now, free for the whole beta.<br />&mdash; Ethan</p>
+  <p style="color:#5b5b65;font-size:12px;margin:18px 0 0;">Don't want these emails? <a href="${unsub}" style="color:#8c8c96;">Unsubscribe</a></p>
 </div></body></html>`;
 
-/** Fire the invite. Returns quietly if no mail provider is configured. */
-async function sendInvite(email, inviteKey) {
-  const key = process.env.RESEND_API_KEY;
-  const from = process.env.INVITE_FROM;
+/** Fire the invite. Returns quietly if no mail provider is configured, and
+ *  sends nothing when no unsubscribe link can be made (no ADMIN_TOKEN). */
+async function sendInvite(email, inviteKey, { env, fetchFn }) {
+  const key = env.RESEND_API_KEY;
+  const from = env.INVITE_FROM;
   if (!key || !from) return { sent: false, reason: 'mail not configured' };
-  const link = inviteKey ? `${APP_URL}/?k=${encodeURIComponent(inviteKey)}` : APP_URL;
+  const appUrl = env.APP_URL || APP_URL;
+  const unsub = unsubUrl(appUrl, email, env.ADMIN_TOKEN);
+  if (!unsub) return { sent: false, reason: 'unsubscribe not configured' };
+  const link = inviteKey ? `${appUrl}/?k=${encodeURIComponent(inviteKey)}` : appUrl;
   /* Testers hit reply on the first email they get. The sending address is a
      brand one that may not have a mailbox behind it, so point replies at one
      that definitely does — a bounced reply is a tester lost on day one. */
-  const replyTo = process.env.REPLY_TO || '';
+  const replyTo = env.REPLY_TO || '';
   try {
-    const res = await fetch('https://api.resend.com/emails', {
+    const res = await fetchFn('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         from, to: [email], subject: SUBJECT,
         ...(replyTo ? { reply_to: replyTo } : {}),
-        html: inviteHtml(link, inviteKey || ''), text: inviteText(link, inviteKey || ''),
+        headers: unsubHeaders(unsub),
+        html: inviteHtml(link, inviteKey || '', unsub), text: inviteText(link, inviteKey || '', unsub),
       }),
     });
     if (!res.ok) return { sent: false, reason: `resend ${res.status}` };
@@ -92,52 +102,79 @@ async function sendInvite(email, inviteKey) {
   }
 }
 
-export default async function handler(req, res) {
-  if (req.method === 'POST') {
-    const { email, device, source, afterload } = req.body || {};
-    const e = String(email || '').trim().toLowerCase().slice(0, 120);
-    if (!EMAIL_RE.test(e)) return res.status(400).json({ error: 'bad email' });
-    if (!configured) return res.status(202).json({ stored: false });
+const sendPage = (res, status, html) => {
+  for (const [k, v] of Object.entries(UNSUB_PAGE_HEADERS)) res.setHeader(k, v);
+  return res.status(status).send(html);
+};
 
-    const existing = await redis('HGET', 'mf:signups', e);
-    let prev = {};
-    if (existing) { try { prev = JSON.parse(existing); } catch { prev = {}; } }
-    // count the conversion once, against whatever channel sent them
-    if (!existing) { try { await record({ event: 'signup', source }); } catch {} }
+export function createSignupHandler({ redis, configured, env = process.env, fetchFn = (u, i) => fetch(u, i), recordFn = record }) {
+  return async function handler(req, res) {
+    /* Unsubscribe, from the link in every email (?u=<token>, see api/_unsub.js).
+       GET only shows the page with its one button; POST does it, which is also
+       what a mail app's own unsubscribe button sends (RFC 8058). */
+    const uq = req.query && req.query.u;
+    if (uq !== undefined) {
+      const token = String(Array.isArray(uq) ? uq[0] : uq);
+      if (!TOKEN_RE.test(token)) return sendPage(res, 400, unsubPage({ bad: true }));
+      if (req.method === 'POST') {
+        if (!configured || !env.ADMIN_TOKEN) return sendPage(res, 503, unsubPage({ unavailable: true }));
+        try {
+          await unsubscribe({ redis, token, secret: env.ADMIN_TOKEN });
+        } catch {
+          return sendPage(res, 503, unsubPage({ unavailable: true }));
+        }
+        return sendPage(res, 200, unsubPage({ done: true }));
+      }
+      return sendPage(res, 200, unsubPage({ token }));
+    }
+    if (req.method === 'POST') {
+      const { email, device, source, afterload } = req.body || {};
+      const e = String(email || '').trim().toLowerCase().slice(0, 120);
+      if (!EMAIL_RE.test(e)) return res.status(400).json({ error: 'bad email' });
+      if (!configured) return res.status(202).json({ stored: false });
 
-    // one key per person, minted on the way in and reused on every re-signup
-    const inviteKey = await keyFor(e);
-    /* Someone who already signed up can ask again — they've lost the email, or
-       they're on a new device. Resend, but not more than once an hour, so this
-       can't be used to bury a stranger's inbox. */
-    const lastSent = Number(prev.lastInvite) || 0;
-    const mayResend = !existing || Date.now() - lastSent > 3600_000;
-    const invite = mayResend ? await sendInvite(e, inviteKey) : { sent: false, reason: 'invited recently' };
+      const existing = await redis('HGET', 'mf:signups', e);
+      let prev = {};
+      if (existing) { try { prev = JSON.parse(existing); } catch { prev = {}; } }
+      // count the conversion once, against whatever channel sent them
+      if (!existing) { try { await recordFn({ event: 'signup', source }); } catch {} }
 
-    /* Consent to shop email is separate, opt-in, and recorded with the moment it
-       was given. Re-signing up can grant it but never silently revokes it. */
-    const shopOptIn = afterload === true;
-    await redis('HSET', 'mf:signups', e, JSON.stringify({
-      email: e,
-      device: String(device || '').slice(0, 40) || prev.device || '',
-      ts: prev.ts || Date.now(),
-      lastInvite: invite.sent ? Date.now() : lastSent,
-      afterload: shopOptIn || prev.afterload === true,
-      afterloadAt: prev.afterloadAt || (shopOptIn ? Date.now() : null),
-    }));
-    return res.status(200).json({ stored: true, invited: invite.sent, resent: Boolean(existing && invite.sent) });
-  }
-  if (req.method === 'GET') {
-    const token = (req.query && req.query.token) || '';
-    if (!process.env.ADMIN_TOKEN || token !== process.env.ADMIN_TOKEN) return res.status(401).json({ error: 'unauthorized' });
-    if (!configured) return res.status(200).json({ signups: [] });
-    const vals = (await redis('HVALS', 'mf:signups')) || [];
-    const signups = vals
-      .map((v) => { try { return JSON.parse(v); } catch { return null; } })
-      .filter(Boolean)
-      .sort((a, b) => (b.ts || 0) - (a.ts || 0));
-    return res.status(200).json({ signups });
-  }
-  res.setHeader('Allow', 'GET, POST');
-  return res.status(405).end();
+      // one key per person, minted on the way in and reused on every re-signup
+      const inviteKey = await keyFor(e, { redis, configured });
+      /* Someone who already signed up can ask again — they've lost the email, or
+         they're on a new device. Resend, but not more than once an hour, so this
+         can't be used to bury a stranger's inbox. */
+      const lastSent = Number(prev.lastInvite) || 0;
+      const mayResend = !existing || Date.now() - lastSent > 3600_000;
+      const invite = mayResend ? await sendInvite(e, inviteKey, { env, fetchFn }) : { sent: false, reason: 'invited recently' };
+
+      /* Consent to shop email is separate, opt-in, and recorded with the moment it
+         was given. Re-signing up can grant it but never silently revokes it. */
+      const shopOptIn = afterload === true;
+      await redis('HSET', 'mf:signups', e, JSON.stringify({
+        email: e,
+        device: String(device || '').slice(0, 40) || prev.device || '',
+        ts: prev.ts || Date.now(),
+        lastInvite: invite.sent ? Date.now() : lastSent,
+        afterload: shopOptIn || prev.afterload === true,
+        afterloadAt: prev.afterloadAt || (shopOptIn ? Date.now() : null),
+      }));
+      return res.status(200).json({ stored: true, invited: invite.sent, resent: Boolean(existing && invite.sent) });
+    }
+    if (req.method === 'GET') {
+      const token = (req.query && req.query.token) || '';
+      if (!env.ADMIN_TOKEN || token !== env.ADMIN_TOKEN) return res.status(401).json({ error: 'unauthorized' });
+      if (!configured) return res.status(200).json({ signups: [] });
+      const vals = (await redis('HVALS', 'mf:signups')) || [];
+      const signups = vals
+        .map((v) => { try { return JSON.parse(v); } catch { return null; } })
+        .filter(Boolean)
+        .sort((a, b) => (b.ts || 0) - (a.ts || 0));
+      return res.status(200).json({ signups });
+    }
+    res.setHeader('Allow', 'GET, POST');
+    return res.status(405).end();
+  };
 }
+
+export default createSignupHandler({ redis: storeRedis, configured: storeConfigured });

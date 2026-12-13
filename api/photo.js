@@ -2,9 +2,9 @@
    structured nutrition estimate: dish name, per-item breakdown, totals, and the
    pyramid signals (category / processing level) the client scores locally.
    Degrades to 503 when no ANTHROPIC_API_KEY is set so the UI can say so. */
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import Anthropic from '@anthropic-ai/sdk';
-import { configured as storeConfigured, redis } from './_store.js';
+import { configured as storeConfigured, redis as storeRedis } from './_store.js';
 
 export const config = { api: { bodyParser: { sizeLimit: '4mb' } } };
 
@@ -87,12 +87,25 @@ If nothing edible is clearly visible, set known=false and zero everything.`,
 const ipOf = (req) =>
   String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown').split(',')[0].trim();
 
+/* A device without a key is counted by its address, but the address itself
+   is never stored (12 Dec 2026; until then the bucket was the raw IP, kept
+   48 hours). What is stored is a hash of the address, the day and a server
+   secret: the same address gets the same bucket all day, a different one the
+   next day, and without the secret the hash cannot be turned back into an
+   address by trying every IPv4 one. Where no ADMIN_TOKEN is set (local runs,
+   previews) a random secret per server instance stands in, which only makes
+   the limit looser there. */
+const FALLBACK_SALT = randomBytes(16).toString('hex');
+export function addressBucket(req, day, salt = process.env.ADMIN_TOKEN || FALLBACK_SALT) {
+  return `i:${createHash('sha256').update(`photo|${day}|${ipOf(req)}|${salt}`).digest('hex').slice(0, 24)}`;
+}
+
 /** Count this call against whoever is making it. Returns how much is left and
  *  whether they're a recognised invite. */
-async function checkQuota(req, rawKey) {
-  if (!storeConfigured) return { ok: true, keyed: false }; // no store → no limiter, still works locally
+export async function checkQuota(req, rawKey, { redis = storeRedis, configured = storeConfigured, salt, now = new Date() } = {}) {
+  if (!configured) return { ok: true, keyed: false }; // no store → no limiter, still works locally
   try {
-    const day = new Date().toISOString().slice(0, 10);
+    const day = now.toISOString().slice(0, 10);
     const key = String(rawKey || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32);
     let bucket = '', cap = DAILY_NO_KEY, keyed = false;
     if (key && (await redis('HGET', 'mf:invites', key))) {
@@ -101,7 +114,7 @@ async function checkQuota(req, rawKey) {
       cap = DAILY_WITH_KEY;
       keyed = true;
     } else {
-      bucket = `i:${ipOf(req)}`;
+      bucket = salt === undefined ? addressBucket(req, day) : addressBucket(req, day, salt);
     }
     const qk = `mf:photoq:${bucket}:${day}`;
     const n = await redis('INCR', qk);

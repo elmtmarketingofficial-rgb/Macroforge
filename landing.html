@@ -20,8 +20,9 @@
   <meta name="twitter:title" content="MacroForge — plan from your cart, hit your macros" />
   <meta name="twitter:description" content="Meal plans built from the groceries you actually have. Scan a barcode and find out if it's worth buying for the week you're having. Free beta, no account." />
   <meta name="twitter:image" content="https://macroforge.club/api/og" />
+  <!-- fonts come from this site, not Google (src/fonts.css) -->
+  <link rel="stylesheet" href="/src/fonts.css" />
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Anton&family=Archivo:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
     :root {
       --bg: #0c0c0e; --panel: #141418; --panel2: #1b1b21;
       --border: #27272f; --border-hi: #3a3a45;
@@ -183,7 +184,7 @@
             <input type="checkbox" id="afterload" />
             <span>Also tell me about <b>Afterload</b> — member deals on real food and gear from our shop. Entirely optional, separate from your beta emails.</span>
           </label>
-          <div class="fine">Your email is used for updates about MacroForge — nothing else, no sharing, unsubscribe any time.</div>
+          <div class="fine">Your email is used for updates about MacroForge, and for Afterload only if you tick that box. No sharing, and every email has an unsubscribe link.</div>
           <div class="ok" id="ok">Done — check your inbox. The link in it also switches on 30 photo scans a day.</div>
           <div class="err" id="err">That didn't go through — check the email and try again.</div>
         </form>

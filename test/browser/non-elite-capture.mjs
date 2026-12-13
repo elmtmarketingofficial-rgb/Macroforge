@@ -30,7 +30,7 @@ await ctx.route('**/api/**', async (route) => {
   let action = ''; try { action = JSON.parse(r.postData() || '{}').action || ''; } catch {}
   calls.push(`${r.method()} ${u.pathname}${action ? ' ' + action : ''}`);
   let out = { status: 200, body: { ok: true } };
-  if (u.pathname === '/api/sync') out = await call(sync, { method: r.method(), query: Object.fromEntries(u.searchParams), body: r.postData() ? JSON.parse(r.postData()) : undefined });
+  if (u.pathname === '/api/sync') out = await call(sync, { method: r.method(), query: Object.fromEntries(u.searchParams), headers: r.headers(), body: r.postData() ? JSON.parse(r.postData()) : undefined });
   await route.fulfill({ status: out.status, contentType: 'application/json', body: JSON.stringify(out.body ?? null) });
 });
 const page = await ctx.newPage();

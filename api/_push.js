@@ -4,8 +4,10 @@
    this file a function of its own. */
 import webpush from 'web-push';
 
-/** The contact web-push sends with every push. Same default as the tick's. */
-export const VAPID_SUBJECT_DEFAULT = 'mailto:elmtmarketingofficial@gmail.com';
+/** The contact web-push sends with every push, used by the tick too. It is
+ *  MacroForge's own mailbox: MacroForge mail never goes through another
+ *  business's inbox. The VAPID_SUBJECT environment variable overrides it. */
+export const VAPID_SUBJECT_DEFAULT = 'mailto:ethan@macroforge.club';
 
 let ready = null;
 /** True once VAPID keys are present and set. Without them nothing is sent. */

@@ -149,6 +149,13 @@ export default function PhotoSnap({ open, onClose, mode = 'meal', mealLabel, goa
             )}
           </button>
 
+          {/* said before anything is sent: nothing leaves the phone until Analyze is tapped.
+              api/photo.js passes the photo to the model and stores none of it. */}
+          {(phase === 'pick' || phase === 'ready') && (
+            <div className="text-xs mb-2.5" style={{ color: T.muted, lineHeight: 1.55 }} data-photo-notice>
+              Tapping Analyze sends this photo to Anthropic, the AI company, to be read. MacroForge doesn’t keep the photo.
+            </div>
+          )}
           {phase === 'ready' && (
             <button onClick={analyze} className="w-full flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm mb-1" style={{ background: T.lime, color: '#0c0c0e', fontWeight: 800 }}>
               <Sparkles size={15} /> Analyze photo

@@ -114,7 +114,7 @@ const serveFor = (label) => async (route) => {
       if (body && body.action === 'member.redeem') memberSyncCode = body.code;
       out = await elite.handle(body || {}, { ip: '127.0.0.1' });
     } else if (u.pathname === '/api/sync') {
-      out = await call(sync, { method: r.method(), query: Object.fromEntries(u.searchParams), body });
+      out = await call(sync, { method: r.method(), query: Object.fromEntries(u.searchParams), headers: r.headers(), body });
     }
   } catch (e) { out = { status: 500, body: { error: String(e) } }; }
   apiLog.push(`${label}: ${r.method()} ${u.pathname}${body_action(r)} -> ${out.status}`);

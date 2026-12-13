@@ -179,6 +179,17 @@ export function redirectAllowed(uri) {
   return u.protocol === 'http:' && LOOPBACK.has(u.hostname);
 }
 
+/** Whether /oauth/authorize may send an error back to this registered
+ *  address: exactly a known callback, or http(s) on loopback. Whole strings
+ *  and parsed hostnames, compared against literals. */
+export function errorsMayGoBack(uri) {
+  if (typeof uri !== 'string') return false;
+  if (Object.prototype.hasOwnProperty.call(KNOWN_CALLBACKS, uri)) return true;
+  let u;
+  try { u = new URL(uri); } catch { return false; }
+  return (u.protocol === 'http:' || u.protocol === 'https:') && LOOPBACK.has(u.hostname);
+}
+
 /** Who the member is told they are letting in: a known assistant only when the
  *  return address is exactly its own. Anything else is named by where it sends
  *  the member back (its host), or as a program on this computer; the name the
@@ -365,11 +376,15 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
        trusted enough to send the browser back to, so the member gets a page. */
     if (!client || typeof p.redirect_uri !== 'string' || !client.redirectUris.includes(p.redirect_uri)) return invalid();
     const state = typeof p.state === 'string' ? p.state : undefined;
-    /* An error goes back to the app's return address only once that app has
-       completed a sign-in (client.used, set when it first gets tokens).
-       Anyone can register any https address, so before that, sending errors
-       there would make this an open redirect to it (review, L1). */
-    const back = (error, description) => (client.used
+    /* An error goes back to the app's return address only when that address
+       can't be used to send someone elsewhere: exactly Claude's or ChatGPT's
+       callback, or a program on the member's own computer (loopback), and
+       only once that app has completed a sign-in (client.used, set when it
+       first gets tokens). Anyone can register any https address and sign in
+       with an account of their own, so an error sent there would make this
+       an open redirect to it (review, L1; second look: client.used alone
+       could be had in five requests). Everything else gets the error page. */
+    const back = (error, description) => (client.used && errorsMayGoBack(p.redirect_uri)
       ? send(res, 302, null, { ...NO_STORE, Location: backTo(p.redirect_uri, { error, error_description: description, state }) })
       : invalid());
     if (state !== undefined && state.length > 2048) return back('invalid_request', 'state is too long');
@@ -683,7 +698,8 @@ export function createConnector({ redis, elite, env = process.env, now = () => D
         const cur = parse(await redis('GET', KEYS.oauthRequest(found.tHash)));
         if (!cur || cur.status !== 'pending' || cur.pairHash !== found.pairHash || !(cur.exp > nowS())) { await release(found.tHash); return PAIR_GONE; }
         await redis('DEL', KEYS.oauthPair(found.pairHash));
-        const { pairHash, pairExp, ...rest } = cur;
+        // the place goes too: it was only for the phone to check
+        const { pairHash, pairExp, place, ...rest } = cur;
         await redis('SET', KEYS.oauthRequest(found.tHash), JSON.stringify({ ...rest, status: 'denied' }), 'EX', Math.max(1, rest.exp - nowS()));
         return R(200, { ok: true });
       } catch (err) {

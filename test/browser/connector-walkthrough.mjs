@@ -260,6 +260,7 @@ try {
   const confirmNo = (await phone.locator('[data-confirm-number]').textContent()).trim();
   const confirmText = await text(phone);
   check('After Approve the phone shows a six-digit number, says nothing is connected yet, and never to read it out', /^\d{6}$/.test(confirmNo) && confirmText.includes('Almost done: nothing is connected yet.') && confirmText.includes('Type this on the connect page you opened. Never read it out or send it to anyone.'));
+  check('…and names the only address to type it on', confirmText.includes(`Type it only on a page whose address bar shows ${new URL(BASE).host}/connect`));
   await shot(phone, '11b-phone-confirm-number', true);
   await laptop.locator('[data-confirming]').waitFor({ timeout: 15000 });
   check('The laptop page does not move on by itself: it asks for the number, and nothing is connected yet', !laptop.url().includes('chatgpt.com') && open.mock.keys('mf:link:').length === linksBefore);

@@ -370,8 +370,9 @@ merged and deployed: check `git log main` before saying so.
   caller's address for two days. Both are in `api/_elite-core.js`.~~
   **Done 13 Dec 2026** on `release/connector-privacy`, not deployed:
   deleting the synced copy now strips the member from every redeem record it
-  finds through the minted-codes set (a code redeemed before then and minted
-  before that set existed, on 7 Dec, is not found); `trainer.create` and
+  finds through the minted-codes set, for a member who has an Elite record (a
+  code redeemed before then and minted before that set existed, on 7 Dec, is
+  not found); `trainer.create` and
   every connector counter use a keyed hash of the address (`subkey('iphash')`
   and the day); and an Elite redeem answer that arrives after "Clear this
   device" writes nothing back (`redeemElite` in `src/lib/elite.js`).
@@ -601,7 +602,8 @@ chat only.
   approves on the spot. Otherwise the page offers **Approve on my phone** (an
   8-character code entered in the app; the phone says roughly where the page
   was opened, and after Approve shows a six-digit number that must be typed
-  on the page before anything connects — security review, 13 Dec 2026) or
+  on the page before anything connects, and the one address to type it on —
+  security review, 13 Dec 2026) or
   **Sign in with your sync code**
   (typed on MacroForge's own page, sent in a POST body only, never in a URL,
   not saved, rate-limited).

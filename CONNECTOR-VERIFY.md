@@ -58,19 +58,22 @@ never contacted while building or testing it.
 
 ## Checks run, and their results
 
-All of these ran on this laptop on 12 Dec 2026, one at a time.
+All of these ran on this laptop, one at a time: first on 12 Dec 2026, and
+again on 13 Dec 2026 after the security review's fixes (the numbers below are
+the 13 Dec run).
 
 **Test suites**
 
 | Check | Result |
 |---|---|
-| Root tests (`npx vitest run`) | **410 of 410 pass**, 17 files. Main: 316. |
-| — of which `test/connector.test.ts` | 86 tests: sign-in, `/mcp`, rate limits, pairing, review fixes, week tools |
+| Root tests (`npx vitest run`) | **504 of 504 pass**, 25 files. Main: 316. |
+| — of which `test/connector.test.ts` | 107 tests: sign-in, `/mcp`, rate limits, pairing, review fixes, week tools, and the 13 Dec security review (each fix with a control) |
+| — of which `test/elite-redeem-race.test.ts` | 4 tests: an Elite answer arriving after the device was cleared writes nothing back, each with a control |
 | — of which `test/week-compiled.test.ts` | 6 tests: no drift, a control that an edit is caught, the same exports, the same results on 7 input cases |
 | mcp tests (`cd mcp && npx vitest run`) | **91 of 91 pass**, 7 files. Main: 82. |
 | — of which `mcp/test/connector-e2e.test.js` | 9 steps with the reference MCP SDK client (see the list below) |
 | `npx tsc --noEmit` | 10 errors, the same 10 as before the week work (main has 11). None new. |
-| `npm run build` | passes; `dist/connect.html` loads its own `connect-*.js` (13.69 kB) |
+| `npm run build` | passes; `dist/connect.html` loads its own `connect-*.js` (15.27 kB) |
 | `node scripts/compile-week.mjs --check` | "src/lib/compiled/ matches the TypeScript." |
 | Functions under `api/` | 12, the same list as main (Vercel Hobby's cap is 12) |
 
@@ -90,7 +93,9 @@ No key, token, code or sync code appeared in any log line or URL.
 
 **The browser walk-through**
 
-- `test/browser/connector-walkthrough.mjs`: **44 of 44**.
+- `test/browser/connector-walkthrough.mjs`: **52 of 52**. On the same run:
+  `elite-walkthrough.mjs` 84 of 84, `privacy-walkthrough.mjs` 41 of 41,
+  `week-walkthrough.mjs` 44 of 44.
 - It ran against Vite from this worktree (`127.0.0.1:5197`), with every
   outside request stubbed. Screenshots are in `connector-screens/`, which git
   ignores.
@@ -102,11 +107,17 @@ No key, token, code or sync code appeared in any log line or URL.
   - the nine permissions, including "Plan your week";
   - the typed sync code, which stays out of every URL;
   - Cancel;
-  - ChatGPT approved on the phone with a code;
+  - ChatGPT approved on the phone with a code: the phone's warning, where the
+    page was opened (from Vercel's headers, set by the test), the six-digit
+    number and the one address to type it on; the page asks for it instead of
+    moving on; a wrong number is refused with the tries left; the right one
+    connects;
   - the connected list;
   - removal;
   - a look-alike app;
-  - Cancel pressed while a phone approval is in flight;
+  - Cancel after the phone approved: nothing is connected and the number then
+    does nothing; without Vercel's headers the phone says it couldn't tell
+    where the page was opened;
   - the Elite-only setting.
 
 **Mutation controls.** Each fix was broken on purpose; the tests failed; the
@@ -119,6 +130,9 @@ file was restored.
 | Week review fixes | 12 of 12 |
 | Week re-review fixes | 7 of 7 |
 | Late-Cancel guard in the walk-through | 1 of 1 |
+| Security review of the release branch (13 Dec) | 25 of 25 |
+| Its follow-up review | 4 of 4 |
+| Elite answer after "Clear this device", in the browser | 1 of 1 |
 
 **Measured numbers**
 
@@ -129,7 +143,7 @@ file was restored.
 
 ## Independent reviews
 
-Four adversarial reviews were run by separate agents. Every confirmed finding
+Six adversarial reviews were run by separate agents. Every confirmed finding
 was fixed, except those listed under accepted residual risks.
 
 1. **Connector, first review:**
@@ -167,6 +181,34 @@ was fixed, except those listed under accepted residual risks.
      replaced it.
    - Smaller items: `basics` was read differently from the app, and impossible
      dates were accepted in a token.
+5. **Security review of the release branch (13 Dec 2026):** 1 high, 2 medium
+   and 5 low findings, fixed (the low one about Elite pausing assistants needed
+   no code: ROADMAP records it). A throwaway script drove each attack against
+   the handlers before and after; before, all five worked; after, none did.
+   - Someone could open a connect page, get its pairing code, and talk a
+     member into approving it on their phone: the page then got in. Now the
+     phone shows roughly where the page was opened and a six-digit number that
+     must be typed on the page; five wrong tries end the request.
+   - A phone approval for an app already connected replaced that connection.
+   - The day's registration cap could be filled from a few IPv6 /64s, which
+     then refused real Claude and ChatGPT registrations.
+   - Authorize errors were an open redirect to any registered address.
+   - Two refreshes racing a replay left the winner's tokens alive.
+   - Planning and swapping read planner answers without "Plan your week".
+   - The connect page's own actions had no per-address limit, and the app's
+     pages could be framed.
+   - Privacy leftovers: a deleted member's Elite redemption still named them,
+     trainer sign-up counted by an unsalted address hash, and an Elite answer
+     arriving after "Clear this device" could switch sync back on.
+6. **Follow-up review of those fixes:** no critical, high or medium findings;
+   2 confirmed low ones, fixed.
+   - Signing in once with an account of one's own made the authorize error
+     redirect work again. Errors now go back only to Claude's or ChatGPT's
+     exact callback or to loopback.
+   - Deleting any sync code, even a made-up one, read every redeemed Elite
+     record. Only a member with an Elite record now does.
+   - Also taken: the phone names the one address to type the number on, and
+     turning a request down drops the place too.
 
 ## Not checked
 
@@ -186,7 +228,13 @@ was fixed, except those listed under accepted residual risks.
   leave the server on the old planner. (Saves would then be refused, not
   wrong, because the digest would differ.)
 - **`https://claude.com/...` callbacks:** not recognised by exact URL. Only
-  claude.ai's was verified.
+  claude.ai's was verified. If Claude registers with a claude.com callback, it
+  gets the 20-an-hour limit and the day's cap, not the known-callback ones.
+  Anthropic's help pages did not say, on 13 Dec 2026.
+- **Vercel's place headers:** whether Vercel overwrites an
+  `x-vercel-ip-city` or `x-vercel-ip-country` header a client sends itself
+  was not checked. If it does not, a page could claim any place for the phone
+  to show. Check once on a preview deployment before launch.
 - **ChatGPT's own screens:** they say "MCP" in places. Member-facing text here
   paraphrases them.
 - **Push notices:** an assistant's change notifies only devices with Elite on
@@ -208,7 +256,12 @@ was fixed, except those listed under accepted residual risks.
   someone else opened. That approval connects nothing unless the member also
   hands over the six-digit number the phone then shows, which the phone tells
   them never to read out or send. The place shown is Vercel's estimate from an
-  address, so a VPN can make a faraway page look local.
+  address, so a VPN can make a faraway page look local. A look-alike page on
+  another address can pass a member's typing through to MacroForge; the phone
+  names the one address the number belongs on.
+- **Authorize errors for other apps:** an app whose return address is not
+  Claude's or ChatGPT's callback or loopback gets errors on MacroForge's own
+  page rather than back at its address.
 - **Pre-existing:** `GET /api/sync?code=` puts the sync code in a URL. This
   existed before this branch.
 - **Unused registrations:** they expire after a day, so a setup abandoned for

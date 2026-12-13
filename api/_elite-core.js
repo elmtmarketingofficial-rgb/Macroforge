@@ -481,8 +481,12 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
     await redis('DEL', KEYS.memberLinks(h));
     await redis('DEL', KEYS.memberAgents(h));
     await dropMemberSubs(h);
+    /* only a member who has an Elite record ever redeemed a code (redeem
+       writes it, only this deletes it), so nobody else costs a read of every
+       redeemed code: anyone may delete any sync code. The record goes last,
+       so a deletion that stops part-way runs this again on the next try. */
+    if ((await redis('GET', KEYS.elite(h))) != null) await forgetRedeemer(h);
     await redis('DEL', KEYS.elite(h));
-    await forgetRedeemer(h);
   }
 
   /** The record that an Elite code was used names who used it (the hash of

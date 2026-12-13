@@ -290,6 +290,9 @@ function Steps({ title, steps, note }) {
   );
 }
 
+/* the connect page lives on this app's own address (macroforge.club/connect in production) */
+const connectAddress = () => { try { return `${window.location.host}/connect`; } catch { return 'macroforge.club/connect'; } };
+
 /* a connection started on another device: its page shows an eight-character code */
 function PairApprove({ syncCode, onDone }) {
   const [pairCode, setPairCode] = useState('');
@@ -338,7 +341,8 @@ function PairApprove({ syncCode, onDone }) {
           <div className="text-sm" style={{ color: T.text, fontWeight: 700 }}>Almost done: nothing is connected yet.</div>
           <Note style={{ marginTop: 6, color: T.text }}>Type this on the connect page you opened. Never read it out or send it to anyone.</Note>
           <div data-confirm-number style={{ ...mono, fontSize: 30, fontWeight: 700, letterSpacing: '0.18em', color: T.lime, textAlign: 'center', margin: '12px 0' }}>{confirmNumber}</div>
-          <Note>If anyone asks you for this number, don’t give it: whoever types it gets what you ticked. Without it, nothing connects.</Note>
+          <Note style={{ color: T.text }} data-connect-address>Type it only on a page whose address bar shows {connectAddress()}: a page anywhere else isn’t MacroForge’s, whatever it looks like.</Note>
+          <Note style={{ marginTop: 6 }}>If anyone asks you for this number, don’t give it: whoever types it gets what you ticked. Without it, nothing connects.</Note>
           <div className="mt-3"><SmallBtn onClick={() => setConfirmNumber('')}>Done</SmallBtn></div>
         </div>
       ) : !found ? (

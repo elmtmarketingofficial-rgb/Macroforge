@@ -17,7 +17,7 @@ import { createEliteHandler } from '../api/elite.js';
 // @ts-ignore
 import { createSyncHandler } from '../api/sync.js';
 // @ts-ignore
-import { redirectAllowed, describeClient, TTL, RATE, placeOf, placeText } from '../api/_connector.js';
+import { redirectAllowed, describeClient, TTL, RATE, placeOf, placeText, errorsMayGoBack } from '../api/_connector.js';
 // @ts-ignore
 import { createVercel, loadVercelConfig } from './vercel-emulator.js';
 // @ts-ignore
@@ -1533,6 +1533,12 @@ describe('security review, 13 Dec 2026', () => {
     expect((await t.act('member.pairApprove', { code: MEMBER, pairCode: pair.body.code, scopes: ['see_food'] })).status).toBe(200);
     expect([...t.mock.kv.values()].some((v) => String(v).includes('Paulo'))).toBe(false);
     expect(t.logs.join('\n')).not.toContain('Paulo');
+    // so does turning it down
+    const s3 = await t.start();
+    const pair3 = await t.act('connect.pair', { t: s3.pt }, atIp(ATTACKER, { 'x-vercel-ip-city': 'Lagos', 'x-vercel-ip-country': 'NG' }));
+    expect([...t.mock.kv.values()].some((v) => String(v).includes('Lagos'))).toBe(true); // control: it was there
+    expect((await t.act('member.pairDeny', { code: MEMBER, pairCode: pair3.body.code })).status).toBe(200);
+    expect([...t.mock.kv.values()].some((v) => String(v).includes('Lagos'))).toBe(false);
     // control: without the headers (a local run) the phone is told the place is unknown
     const u = setup();
     await u.elite();
@@ -1686,7 +1692,7 @@ describe('security review, 13 Dec 2026', () => {
   });
 
   /* ---- L1: no open redirect from /oauth/authorize ---- */
-  it('L1. an app that never completed a sign-in gets errors on MacroForge’s own page, never a redirect to its address', async () => {
+  it('L1. errors go back only to Claude’s or ChatGPT’s callback or to loopback, and only after a sign-in; any other address gets MacroForge’s own page', async () => {
     const t = setup();
     await t.push();
     const evil = (await t.register('https://evil.example/landing', 'Anything')).body;
@@ -1694,11 +1700,36 @@ describe('security review, 13 Dec 2026', () => {
     expect(r.status).toBe(400);
     expect(r.location).toBeUndefined();
     expect(r.body).not.toContain('evil.example');
-    // control: once that app has completed a sign-in, the same error goes back to it, as OAuth says
+    // the second review's way round it: sign in once with an account of one's own. Still the page.
     const c = await t.connect(['see_food'], { redirect: 'https://evil.example/landing', name: 'Anything' });
-    const back = await t.authorize({ client_id: c.client.client_id, redirect_uri: 'https://evil.example/landing', response_type: 'token' });
-    expect(back.status).toBe(302);
-    expect(new URL(back.location).searchParams.get('error')).toBe('unsupported_response_type');
+    const after = await t.authorize({ client_id: c.client.client_id, redirect_uri: 'https://evil.example/landing', response_type: 'token', state: 'st' });
+    expect(after.status).toBe(400);
+    expect(after.location).toBeUndefined();
+    // controls: after a sign-in, Claude's callback and a program on this computer get the error back, as OAuth says
+    const claude = await t.connect(['see_food']);
+    const toClaude = await t.authorize({ client_id: claude.client.client_id, redirect_uri: CLAUDE_CB, response_type: 'token', state: 'st' });
+    expect(toClaude.status).toBe(302);
+    expect(new URL(toClaude.location).searchParams.get('error')).toBe('unsupported_response_type');
+    const local = await t.connect(['see_food'], { redirect: 'http://127.0.0.1:33418/callback', name: 'Local' });
+    const toLocal = await t.authorize({ client_id: local.client.client_id, redirect_uri: 'http://127.0.0.1:33418/callback', response_type: 'token' });
+    expect(toLocal.status).toBe(302);
+    expect(new URL(toLocal.location).origin).toBe('http://127.0.0.1:33418');
+    // and Claude's callback before any sign-in: the page
+    const fresh = (await t.register(CLAUDE_CB, 'Claude')).body;
+    expect((await t.authorize({ client_id: fresh.client_id, redirect_uri: CLAUDE_CB, response_type: 'token' })).status).toBe(400);
+  });
+
+  it('L1. which addresses may receive errors: whole known callbacks and parsed loopback hosts only', () => {
+    expect(errorsMayGoBack(CLAUDE_CB)).toBe(true);
+    expect(errorsMayGoBack(CHATGPT_CB)).toBe(true);
+    expect(errorsMayGoBack('http://localhost:8080/cb')).toBe(true);
+    expect(errorsMayGoBack('http://[::1]:9/cb')).toBe(true);
+    expect(errorsMayGoBack(CLAUDE_CB + '?x=1')).toBe(false);
+    expect(errorsMayGoBack('https://claude.ai/elsewhere')).toBe(false);
+    expect(errorsMayGoBack('http://localhost.evil.example/cb')).toBe(false);
+    expect(errorsMayGoBack('https://127.0.0.1.nip.io/cb')).toBe(false);
+    expect(errorsMayGoBack('constructor')).toBe(false);
+    expect(errorsMayGoBack(undefined as any)).toBe(false);
   });
 
   /* ---- L2: a replay that races a refresh revokes the winner's tokens too ---- */
@@ -1816,6 +1847,21 @@ describe('security review, 13 Dec 2026', () => {
     expect(JSON.stringify([...t.mock.kv.values()])).not.toContain(syncKeyOf(MEMBER));
     const listed = (await t.act('admin.listCodes', { token: ADMIN })).body.codes;
     expect(listed.find((c: any) => c.id === s).status).toBe('ended');
+  });
+
+  it('privacy: deleting a sync code that never had Elite reads no redeemed records (anyone may delete any code)', async () => {
+    const t = setup();
+    const code = await t.elite(); // one redeemed record exists
+    const smembers = () => t.mock.calls.filter((x) => x[0] === 'SMEMBERS' && x[1] === KEYS.eliteCodes).length;
+    const stranger = 'ZZZZ-YYYY-XXXX-WWWW';
+    const n0 = smembers();
+    const del = await t.v({ method: 'DELETE', url: '/api/sync', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: stranger }) });
+    expect(del.status).toBeLessThan(500);
+    expect(smembers()).toBe(n0);
+    expect(JSON.parse(t.mock.kv.get(KEYS.eliteRedeemed(hashOf(code.toUpperCase())))!).h).toBe(syncKeyOf(MEMBER)); // untouched
+    // control: the member who redeemed does
+    await t.v({ method: 'DELETE', url: '/api/sync', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: MEMBER }) });
+    expect(smembers()).toBe(n0 + 1);
   });
 
   it('privacy: a code minted before the minted-codes set existed is still found, because redeeming adds it', async () => {

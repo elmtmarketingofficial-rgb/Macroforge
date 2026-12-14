@@ -14,6 +14,22 @@ import { CODE_RE, syncKeyOf } from '../_sync-core.js';
 
 const idFor = (endpoint) => createHash('sha256').update(String(endpoint)).digest('hex').slice(0, 24);
 const SUBS = 'mf:subs';
+
+/* 14 Dec 2026: a subscription is only accepted from a real push service (an
+   https address on the default port, on one of these hosts) and at most 4 KB,
+   so the endpoint cannot be made to send the server's pushes anywhere else and
+   the store cannot be filled with large bodies. Subscriptions already stored
+   are not looked at again. */
+const PUSH_HOSTS = ['.googleapis.com', '.mozilla.com', '.push.apple.com', '.notify.windows.com'];
+const MAX_SUB_BYTES = 4096;
+export function pushEndpointOk(endpoint) {
+  if (typeof endpoint !== 'string' || endpoint.length > 2048) return false;
+  let u;
+  try { u = new URL(endpoint); } catch { return false; }
+  if (u.protocol !== 'https:' || u.port !== '' || u.username || u.password) return false;
+  const host = u.hostname.toLowerCase();
+  return PUSH_HOSTS.some((s) => host.endsWith(s));
+}
 const memberSet = (h) => `mf:subs:m:${h}`;
 const parse = (raw) => { try { return raw ? JSON.parse(raw) : null; } catch { return null; } };
 
@@ -28,6 +44,7 @@ export function createSubscribeHandler({ redis, configured }) {
     if (req.method === 'POST') {
       const { sub, meals, nudge, shopping, tzOffsetMin, syncCode } = req.body || {};
       if (!sub || !sub.endpoint || !sub.keys) return res.status(400).json({ error: 'bad subscription' });
+      if (!pushEndpointOk(sub.endpoint) || JSON.stringify(sub).length > MAX_SUB_BYTES) return res.status(400).json({ error: 'bad subscription' });
       const cleanMeals = (Array.isArray(meals) ? meals : []).slice(0, 8)
         .map((m) => ({ id: String(m.id || '').slice(0, 24), label: String(m.label || 'Meal').slice(0, 40), time: String(m.time || '') }))
         .filter((m) => /^\d{1,2}:\d{2}$/.test(m.time));

@@ -6,6 +6,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import Anthropic from '@anthropic-ai/sdk';
 import { configured as storeConfigured, redis as storeRedis } from './_store.js';
 import { subkey } from './_admin.js';
+import { addressBucket as bucketOf } from './_elite-core.js';
+import { globalLimitKey, withinLimit } from './_limit.js';
 
 export const config = { api: { bodyParser: { sizeLimit: '4mb' } } };
 
@@ -22,6 +24,12 @@ const MEDIA_OK = new Set(['image/jpeg', 'image/png', 'image/webp']);
    the switch the membership will flip: free stays here, members go unlimited. */
 const DAILY_WITH_KEY = 30;
 const DAILY_NO_KEY = 3;
+
+/* 14 Dec 2026: every scan spends money, so there is also a ceiling across
+   everyone. Over it the answer is a 503 the app shows as a message, and
+   nothing is asked of the model. */
+export const GLOBAL_DAILY_SCANS = 1000;
+export const BUSY_MESSAGE = 'Photo scans are busy today, try again tomorrow';
 
 /* The model fills this exactly; the client never has to guess at the shape. */
 const SCHEMA = {
@@ -97,10 +105,12 @@ const ipOf = (req) =>
    ADMIN_TOKEN for this purpose only (subkey "iphash", api/_admin.js), so the
    admin token itself is never the key. Where no ADMIN_TOKEN is set (local
    runs, previews) a random secret per server instance stands in, which only
-   makes the limit looser there. */
+   makes the limit looser there. IPv6 addresses are counted by their /64
+   (14 Dec 2026; addressBucket in api/_elite-core.js), as one connection is
+   normally given a whole /64. */
 const FALLBACK_SALT = randomBytes(16).toString('hex');
 export function addressBucket(req, day, salt = subkey('iphash', process.env.ADMIN_TOKEN) || FALLBACK_SALT) {
-  return `i:${createHash('sha256').update(`photo|${day}|${ipOf(req)}|${salt}`).digest('hex').slice(0, 24)}`;
+  return `i:${createHash('sha256').update(`photo|${day}|${bucketOf(ipOf(req), 64)}|${salt}`).digest('hex').slice(0, 24)}`;
 }
 
 /** Count this call against whoever is making it. Returns how much is left and
@@ -122,7 +132,10 @@ export async function checkQuota(req, rawKey, { redis = storeRedis, configured =
     const qk = `mf:photoq:${bucket}:${day}`;
     const n = await redis('INCR', qk);
     if (n === 1) await redis('EXPIRE', qk, 172800);
-    return { ok: n <= cap, cap, used: n, keyed };
+    if (n > cap) return { ok: false, cap, used: n, keyed };
+    // the ceiling across everyone: counted only for a scan that is about to be made
+    if (!(await withinLimit(redis, globalLimitKey('photo', now.getTime()), GLOBAL_DAILY_SCANS))) return { ok: false, busy: true, cap, used: n, keyed };
+    return { ok: true, cap, used: n, keyed };
   } catch {
     return { ok: true, keyed: false }; // a broken limiter shouldn't take the feature down
   }
@@ -144,6 +157,7 @@ export default async function handler(req, res) {
   }
   if (data.length > 4_200_000) return res.status(413).json({ error: 'image too large' });
   const quota = await checkQuota(req, key);
+  if (quota.busy) return res.status(503).json({ error: BUSY_MESSAGE, busy: true });
   if (!quota.ok) {
     return res.status(429).json({
       error: quota.keyed

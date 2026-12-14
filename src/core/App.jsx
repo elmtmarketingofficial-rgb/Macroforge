@@ -2138,6 +2138,7 @@ function EmailPrompt({ onDismiss, onKeyRedeemed, inModal, accessLine }) {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: e, device: 'in-app', afterload: shopOptIn, source: (() => { try { return localStorage.getItem('mf2_src') || 'direct'; } catch { return 'direct'; } })() }),
       });
+      if (r.status === 429) { setState(''); setErr('Too many tries, please try again later.'); return; }
       if (!r.ok && r.status !== 202) throw new Error('failed');
       setState('sent');
       try { localStorage.setItem('mf2_emailprompt', 'sent'); } catch {}

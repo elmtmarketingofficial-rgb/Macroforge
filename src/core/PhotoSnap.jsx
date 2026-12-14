@@ -98,6 +98,10 @@ export default function PhotoSnap({ open, onClose, mode = 'meal', mealLabel, goa
           const d = await res.json().catch(() => ({}));
           setLimitMsg(d.error || ERR_TEXT.limit);
           setErr('limit');
+        } else if (res.status === 503) {
+          // busy today (the server's own daily ceiling) is not "unavailable": show its words
+          const d = await res.json().catch(() => ({}));
+          if (d.busy && d.error) { setLimitMsg(d.error); setErr('limit'); } else setErr('noconfig');
         } else {
           setErr(res.status === 503 ? 'noconfig' : res.status === 413 ? 'toobig' : 'fail');
         }

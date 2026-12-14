@@ -13,7 +13,7 @@
    List-Unsubscribe header (api/_unsub.js, 12 Dec 2026). */
 import { configured as storeConfigured, redis as storeRedis } from './_store.js';
 import { unsubUrl, unsubHeaders } from './_unsub.js';
-import { isAdmin, ADMIN_HEADER } from './_admin.js';
+import { adminGate } from './_limit.js';
 
 const APP_URL = process.env.APP_URL || 'https://macroforge.club';
 
@@ -153,8 +153,10 @@ export function createBroadcastHandler({ redis, configured, env = process.env, f
   return async function handler(req, res) {
     res.setHeader('Cache-Control', 'no-store');
     const bodyToken = req.method === 'POST' && typeof req.body?.token === 'string' ? req.body.token : '';
-    const admin = isAdmin(req, { env }) || (!!bodyToken && isAdmin({ headers: { [ADMIN_HEADER]: bodyToken } }, { env }));
-    if (!admin) return res.status(401).json({ error: 'unauthorized' });
+    // 14 Dec 2026: 10 wrong tokens an hour per address bucket, then 429 (api/_limit.js)
+    const gate = await adminGate(req, { redis, configured, env, bodyToken });
+    if (gate === 'limited') return res.status(429).json({ error: 'too many attempts, try again later' });
+    if (gate !== 'ok') return res.status(401).json({ error: 'unauthorized' });
     if (!configured) return res.status(503).json({ error: 'storage not configured' });
 
     if (req.method === 'GET') {

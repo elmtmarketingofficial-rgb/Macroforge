@@ -10,8 +10,9 @@
    actually opened the app, and how many reached the moments that matter —
    first food logged, first week planned. Broken down by traffic source. */
 import { createHash } from 'node:crypto';
-import { configured, redis } from './_store.js';
-import { requireAdmin, subkey } from './_admin.js';
+import { configured, redis, pipeline } from './_store.js';
+import { subkey } from './_admin.js';
+import { requireAdminLimited } from './_limit.js';
 
 /* Only these are recorded; anything else is dropped. Order is funnel order. */
 export const EVENTS = [
@@ -25,6 +26,12 @@ export const EVENTS = [
   'first_scan',  // first barcode scanned
 ];
 const EVENT_SET = new Set(EVENTS);
+
+/* 14 Dec 2026: the source is typed by whoever calls, so the per-day source
+   hash could grow without end. Past this many fields in a day, a field this
+   event just created is moved to "other|<event>". The normal case is one
+   Upstash round trip; only the overflow costs a second. */
+export const MAX_SOURCE_FIELDS = 400;
 
 const DAYS_KEPT = 90;
 const TTL = DAYS_KEPT * 86400;
@@ -57,19 +64,28 @@ const visitorHash = (req, did) => {
 };
 
 /** Record one event. Safe to call from other endpoints (see api/signup.js). */
-export async function record({ event, source, req, did }) {
-  if (!configured || !EVENT_SET.has(event)) return;
+export async function record({ event, source, req, did, store = { configured, redis, pipeline } }) {
+  if (!store.configured || !EVENT_SET.has(event)) return;
   const day = dayKey();
   const src = cleanSource(source);
-  await Promise.all([
-    redis('HINCRBY', `mf:an:d:${day}`, event, 1),
-    redis('HINCRBY', `mf:an:s:${day}`, `${src}|${event}`, 1),
-    redis('EXPIRE', `mf:an:d:${day}`, TTL),
-    redis('EXPIRE', `mf:an:s:${day}`, TTL),
-  ]);
+  const field = `${src}|${event}`;
+  const cmds = [
+    ['HINCRBY', `mf:an:d:${day}`, event, 1],
+    ['HINCRBY', `mf:an:s:${day}`, field, 1],
+    ['EXPIRE', `mf:an:d:${day}`, TTL],
+    ['EXPIRE', `mf:an:s:${day}`, TTL],
+  ];
   if (event === 'join_view' || event === 'app_new' || event === 'app_open') {
-    await redis('PFADD', `mf:an:u:${day}`, visitorHash(req, did));
-    await redis('EXPIRE', `mf:an:u:${day}`, TTL);
+    cmds.push(['PFADD', `mf:an:u:${day}`, visitorHash(req, did)], ['EXPIRE', `mf:an:u:${day}`, TTL]);
+  }
+  cmds.push(['HLEN', `mf:an:s:${day}`]);
+  const out = await store.pipeline(cmds);
+  // this call made a new field and pushed the day past the cap: count it as "other"
+  if (out[1] === 1 && Number(out[out.length - 1]) > MAX_SOURCE_FIELDS && src !== 'other') {
+    await store.pipeline([
+      ['HDEL', `mf:an:s:${day}`, field],
+      ['HINCRBY', `mf:an:s:${day}`, `other|${event}`, 1],
+    ]);
   }
 }
 
@@ -87,7 +103,7 @@ export default async function handler(req, res) {
   if (req.method === 'GET') {
     // the admin token: X-Admin-Token header (api/_admin.js); ?token= only
     // from copies of the app installed before 12 Dec 2026
-    if (!requireAdmin(req, res, { legacyQuery: true })) return;
+    if (!(await requireAdminLimited(req, res, { redis, configured, legacyQuery: true }))) return;
     if (!configured) return res.status(200).json({ days: [], sources: [], totals: {} });
 
     const span = Math.min(90, Math.max(1, Number(req.query.days) || 30));

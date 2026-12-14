@@ -2,6 +2,7 @@
    this every ~10 minutes with ?key=CRON_SECRET; it fires meal-time pushes to
    every subscription whose local clock is inside a meal window. Idempotent —
    Redis SET NX guards each meal per device per day. */
+import { timingSafeEqual } from 'node:crypto';
 import webpush from 'web-push';
 import { configured, redis } from '../_store.js';
 import { VAPID_SUBJECT_DEFAULT } from '../_push.js';
@@ -15,9 +16,16 @@ const minutesOf = (hhmm) => {
   return h > 23 || mi > 59 ? -1 : h * 60 + mi;
 };
 
+/* 14 Dec 2026: compared in constant time. The ?key= form stays. */
+export const keyOk = (got, want) => {
+  const a = Buffer.from(String(Array.isArray(got) ? got[0] : got || ''));
+  const b = Buffer.from(String(want || ''));
+  return a.length === b.length && timingSafeEqual(a, b);
+};
+
 export default async function handler(req, res) {
   const key = (req.query && req.query.key) || req.headers['x-cron-key'] || '';
-  if (!process.env.CRON_SECRET || key !== process.env.CRON_SECRET) return res.status(401).json({ error: 'unauthorized' });
+  if (!process.env.CRON_SECRET || !keyOk(key, process.env.CRON_SECRET)) return res.status(401).json({ error: 'unauthorized' });
   if (!configured) return res.status(200).json({ sent: 0, note: 'storage not configured' });
   if (!process.env.VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) return res.status(200).json({ sent: 0, note: 'vapid not configured' });
   webpush.setVapidDetails(

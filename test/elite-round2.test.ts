@@ -40,7 +40,7 @@ function setup(opts: { sendPush?: any; env?: Record<string, string> } = {}) {
   const pull = async (code: string) => (await call(sync, { method: 'GET', query: { code, sinceRev: -1 } })).body;
   const blobOf = (code: string) => JSON.parse(mock.kv.get(`mf:sync:${syncKeyOf(code)}:data`) || 'null');
   const revOf = (code: string) => Number(mock.kv.get(`mf:sync:${syncKeyOf(code)}:rev`) || 0);
-  const sub = (n: number) => ({ endpoint: `https://push.example.test/device-${n}`, keys: { p256dh: 'made-up', auth: 'made-up' } });
+  const sub = (n: number) => ({ endpoint: `https://fcm.googleapis.com/fcm/send/device-${n}`, keys: { p256dh: 'made-up', auth: 'made-up' } });
   const subscribeDevice = (n: number, syncCode?: string) => call(subscribe, { method: 'POST', body: { sub: sub(n), meals: [{ id: 'm1', label: 'Lunch', time: '12:30' }], nudge: true, tzOffsetMin: 360, ...(syncCode ? { syncCode } : {}) } });
   return { mock, elite, act, push, pull, blobOf, revOf, pushes, subscribe, subscribeDevice, sub, tick: (ms: number) => { clock += ms; } };
 }

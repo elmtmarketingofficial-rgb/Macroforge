@@ -172,6 +172,18 @@ export function addressBucket(ip, v6Prefix = 64) {
    runs, previews) a random secret per server instance stands in. */
 const FALLBACK_IP_SALT = randomBytes(16).toString('hex');
 
+/** The counter key for one address and one purpose in the current hour or
+ *  day (14 Dec 2026): the hash of the address bucket, the period, the purpose
+ *  and the "iphash" key. api/_limit.js and the admin check below both use it,
+ *  so a wrong admin token counts the same wherever it was sent. */
+export function addressLimitKey(ip, purpose, { period = 'day', env = process.env, now = Date.now() } = {}) {
+  const salt = subkey('iphash', env && env.ADMIN_TOKEN) || FALLBACK_IP_SALT;
+  const iso = new Date(now).toISOString();
+  const at = period === 'hour' ? iso.slice(0, 13) : iso.slice(0, 10);
+  const h = createHash('sha256').update(`${purpose}|${at}|${addressBucket(ip || 'unknown', 64)}|${salt}`).digest('hex').slice(0, 16);
+  return `mf:lim:${purpose}:${at}:${h}`;
+}
+
 const sha = (s) => createHash('sha256').update(String(s)).digest('hex');
 const R = (status, body) => ({ status, body });
 const parse = (raw) => { if (raw == null) return null; try { return JSON.parse(raw); } catch { return null; } };
@@ -310,10 +322,22 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
    *  the day (see FALLBACK_IP_SALT above), never the address. */
   const addressKeyOf = (ip, purpose, v6Prefix = 64) => sha(`${purpose}|${day()}|${addressBucket(ip || 'unknown', v6Prefix)}|${ipSalt}`).slice(0, 16);
 
-  const adminOk = (token) => {
+  /* The admin token, with a limit on wrong ones (14 Dec 2026): 10 an hour
+     per address bucket, counting only a token that was sent and was wrong,
+     so the owner's own correct use never counts. Past the limit even the
+     right token waits out the hour. The same counter api/_limit.js keeps for
+     the HTTP endpoints. Returns null when allowed, else the response. */
+  const adminGate = async (token, ctx) => {
     const want = env.ADMIN_TOKEN;
-    if (!want || typeof token !== 'string' || !token) return false;
-    return timingSafeEqual(createHash('sha256').update(token).digest(), createHash('sha256').update(want).digest());
+    const deny = R(401, { error: 'unauthorized' });
+    if (!want || typeof token !== 'string' || !token) return deny;
+    const key = addressLimitKey(ctx && ctx.ip, 'adminfail', { period: 'hour', env, now: now() });
+    try {
+      if ((Number(await redis('GET', key)) || 0) >= 10) return R(429, { error: 'too many attempts, try again later' });
+    } catch { /* fail open: the check below still decides */ }
+    if (timingSafeEqual(createHash('sha256').update(token).digest(), createHash('sha256').update(want).digest())) return null;
+    try { if (Number(await redis('INCR', key)) === 1) await redis('EXPIRE', key, 7200); } catch {}
+    return deny;
   };
 
   const memberKeyOf = (body) => {
@@ -695,8 +719,8 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
 
   const actions = {
     /* ---------- admin ---------- */
-    async 'admin.mintCodes'(body) {
-      if (!adminOk(body.token)) return R(401, { error: 'unauthorized' });
+    async 'admin.mintCodes'(body, ctx) {
+      const denied = await adminGate(body.token, ctx); if (denied) return denied;
       const count = Math.max(1, Math.min(20, Math.floor(num(body.count)) || 1));
       // any positive length is at least one day; only no length at all is open-ended
       const days = num(body.days) > 0 ? Math.min(3660, Math.max(1, Math.round(num(body.days)))) : null;
@@ -711,8 +735,8 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
     },
     /** Every code minted since the list began, newest first. A code is shown
      *  only once, when it is minted, so here it is its hash's first characters. */
-    async 'admin.listCodes'(body) {
-      if (!adminOk(body.token)) return R(401, { error: 'unauthorized' });
+    async 'admin.listCodes'(body, ctx) {
+      const denied = await adminGate(body.token, ctx); if (denied) return denied;
       const ids = ((await redis('SMEMBERS', KEYS.eliteCodes)) || []).slice(0, 2000);
       if (!ids.length) return R(200, { codes: [] });
       const minted = (await redis('MGET', ...ids.map(KEYS.eliteCode))).map(parse);
@@ -738,8 +762,8 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
     },
     /** Pause or resume the member who redeemed a code: by the code itself, or
      *  by the id admin.listCodes gives. Pausing deletes nothing. */
-    async 'admin.setElite'(body) {
-      if (!adminOk(body.token)) return R(401, { error: 'unauthorized' });
+    async 'admin.setElite'(body, ctx) {
+      const denied = await adminGate(body.token, ctx); if (denied) return denied;
       const ec = normEliteCode(body.eliteCode);
       const s = ec ? sha(ec) : typeof body.codeId === 'string' && /^[0-9a-f]{64}$/.test(body.codeId) ? body.codeId : null;
       const red = s ? parse(await redis('GET', KEYS.eliteRedeemed(s))) : null;
@@ -756,8 +780,8 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       await redis('SET', KEYS.elite(red.h), JSON.stringify(next));
       return R(200, { elite: eliteView(next) });
     },
-    async 'admin.listTrainers'(body) {
-      if (!adminOk(body.token)) return R(401, { error: 'unauthorized' });
+    async 'admin.listTrainers'(body, ctx) {
+      const denied = await adminGate(body.token, ctx); if (denied) return denied;
       const ids = (await redis('SMEMBERS', KEYS.trainers)) || [];
       const out = [];
       for (const id of ids) {
@@ -766,8 +790,8 @@ export function createElite({ redis, now = () => Date.now(), env = process.env, 
       }
       return R(200, { trainers: out });
     },
-    async 'admin.removeTrainer'(body) {
-      if (!adminOk(body.token)) return R(401, { error: 'unauthorized' });
+    async 'admin.removeTrainer'(body, ctx) {
+      const denied = await adminGate(body.token, ctx); if (denied) return denied;
       const code = normTrainerCode(body.trainerCode);
       const t = code ? await trainerById(await redis('GET', KEYS.trainerByCode(code))) : null;
       if (!t) return R(404, { error: 'No trainer with that code.' });

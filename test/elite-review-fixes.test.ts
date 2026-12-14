@@ -54,7 +54,7 @@ function setup() {
   const push = (code: string, baseRev: number, data: any) => call(sync, { method: 'POST', body: { code, baseRev, data } });
   const blobOf = () => JSON.parse(mock.kv.get(`mf:sync:${H}:data`) || 'null');
   const revOf = () => Number(mock.kv.get(`mf:sync:${H}:rev`) || 0);
-  const subscribeDevice = (n: number) => call(subscribe, { method: 'POST', body: { sub: { endpoint: `https://push.example.test/device-${n}`, keys: { p256dh: 'made-up', auth: 'made-up' } }, meals: [], nudge: true, tzOffsetMin: 0, syncCode: MEMBER } });
+  const subscribeDevice = (n: number) => call(subscribe, { method: 'POST', body: { sub: { endpoint: `https://fcm.googleapis.com/fcm/send/device-${n}`, keys: { p256dh: 'made-up', auth: 'made-up' } }, meals: [], nudge: true, tzOffsetMin: 0, syncCode: MEMBER } });
   return {
     mock, act, push, blobOf, revOf, pushes, subscribeDevice,
     tick: (ms: number) => { clock += ms; },

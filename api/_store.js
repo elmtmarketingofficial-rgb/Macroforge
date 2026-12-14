@@ -16,3 +16,19 @@ export async function redis(...cmd) {
   if (data.error) throw new Error(data.error);
   return data.result;
 }
+
+/* Several commands in one round trip (14 Dec 2026: api/track.js made six
+   calls per event). Upstash's /pipeline takes an array of commands and
+   returns one { result } or { error } per command, in order. Nothing is
+   atomic: it is only fewer trips. Throws on the first command that failed,
+   as Promise.all over redis() would have. */
+export async function pipeline(cmds) {
+  const res = await fetch(`${URL_}/pipeline`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(cmds),
+  });
+  const data = await res.json();
+  if (!Array.isArray(data)) throw new Error((data && data.error) || 'pipeline failed');
+  return data.map((d) => { if (d.error) throw new Error(d.error); return d.result; });
+}

@@ -5,7 +5,15 @@ import { configured as storeConfigured, redis as storeRedis } from './_store.js'
 import { record } from './track.js';
 import { keyFor } from './invite.js';
 import { unsubUrl, unsubHeaders, unsubscribe, unsubPage, UNSUB_PAGE_HEADERS, TOKEN_RE } from './_unsub.js';
-import { requireAdmin } from './_admin.js';
+import { requireAdminLimited, addressLimitKey, globalLimitKey, withinLimit, ipOf } from './_limit.js';
+
+/* 14 Dec 2026: signing up sends an email, so it is limited: 10 an hour per
+   address bucket (IPv6 by /64) and 500 a day across everyone. Unsubscribing
+   is limited too: 30 an hour per address bucket, checked before the list is
+   read (the lookup reads every signup). */
+export const SIGNUPS_PER_ADDRESS_PER_HOUR = 10;
+export const SIGNUPS_PER_DAY = 500;
+export const UNSUBS_PER_ADDRESS_PER_HOUR = 30;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const APP_URL = process.env.APP_URL || 'https://macroforge-v2.vercel.app';
@@ -119,6 +127,9 @@ export function createSignupHandler({ redis, configured, env = process.env, fetc
       if (!TOKEN_RE.test(token)) return sendPage(res, 400, unsubPage({ bad: true }));
       if (req.method === 'POST') {
         if (!configured || !env.ADMIN_TOKEN) return sendPage(res, 503, unsubPage({ unavailable: true }));
+        if (!(await withinLimit(redis, addressLimitKey(ipOf(req), 'unsub', { period: 'hour', env }), UNSUBS_PER_ADDRESS_PER_HOUR, 7200))) {
+          return sendPage(res, 429, unsubPage({ unavailable: true }));
+        }
         let out;
         try {
           out = await unsubscribe({ redis, token, secret: env.ADMIN_TOKEN });
@@ -137,6 +148,10 @@ export function createSignupHandler({ redis, configured, env = process.env, fetc
       const e = String(email || '').trim().toLowerCase().slice(0, 120);
       if (!EMAIL_RE.test(e)) return res.status(400).json({ error: 'bad email' });
       if (!configured) return res.status(202).json({ stored: false });
+      if (!(await withinLimit(redis, addressLimitKey(ipOf(req), 'signup', { period: 'hour', env }), SIGNUPS_PER_ADDRESS_PER_HOUR, 7200))
+        || !(await withinLimit(redis, globalLimitKey('signup'), SIGNUPS_PER_DAY))) {
+        return res.status(429).json({ error: 'Too many tries, please try again later' });
+      }
 
       const existing = await redis('HGET', 'mf:signups', e);
       let prev = {};
@@ -170,7 +185,7 @@ export function createSignupHandler({ redis, configured, env = process.env, fetc
     if (req.method === 'GET') {
       // the admin token: X-Admin-Token header (api/_admin.js); ?token= only
       // from copies of the app installed before 12 Dec 2026
-      if (!requireAdmin(req, res, { env, legacyQuery: true })) return;
+      if (!(await requireAdminLimited(req, res, { redis, configured, env, legacyQuery: true }))) return;
       if (!configured) return res.status(200).json({ signups: [] });
       const vals = (await redis('HVALS', 'mf:signups')) || [];
       const signups = vals

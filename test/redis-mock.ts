@@ -19,6 +19,7 @@ export function createRedisMock() {
   const kv = new Map<string, string>();
   const sets = new Map<string, Set<string>>();
   const hashes = new Map<string, Map<string, string>>();
+  const lists = new Map<string, string[]>();
   const calls: any[][] = [];
   let beforeEval: null | (() => void | Promise<void>) = null;
 
@@ -75,6 +76,17 @@ export function createRedisMock() {
         if (!h.size) hashes.delete(a[0]);
         return n;
       }
+      case 'HVALS': { const h = hashes.get(a[0]); return h ? [...h.values()] : []; }
+      case 'HLEN': { const h = hashes.get(a[0]); return h ? h.size : 0; }
+      case 'HEXISTS': { const h = hashes.get(a[0]); return h && h.has(String(a[1])) ? 1 : 0; }
+      case 'HINCRBY': {
+        const h = hashes.get(a[0]) || new Map<string, string>(); hashes.set(a[0], h);
+        const v = Number(h.get(String(a[1])) || 0) + Number(a[2]); h.set(String(a[1]), String(v)); return v;
+      }
+      case 'PFADD': { const s2 = sets.get(a[0]) || new Set<string>(); sets.set(a[0], s2); const had = s2.has(String(a[1])); s2.add(String(a[1])); return had ? 0 : 1; }
+      case 'LPUSH': { const l = lists.get(a[0]) || []; lists.set(a[0], l); for (const v of a.slice(1)) l.unshift(String(v)); return l.length; }
+      case 'LTRIM': { const l = lists.get(a[0]); if (l) lists.set(a[0], l.slice(Number(a[1]), Number(a[2]) + 1)); return 'OK'; }
+      case 'LRANGE': { const l = lists.get(a[0]) || []; return l.slice(Number(a[1]), Number(a[2]) + 1); }
       case 'HGETALL': { const h = hashes.get(a[0]); return h ? [...h.entries()].flat() : []; }
       case 'EVAL': {
         if (a[0] !== CAS_LUA && (!LINK_UPDATE_LUA || a[0] !== LINK_UPDATE_LUA)) throw new Error('redis-mock: unknown Lua script');
@@ -96,8 +108,13 @@ export function createRedisMock() {
     }
   };
 
+  /** What api/_store.js pipeline() does, one command after another. */
+  const pipeline = async (cmds: any[][]) => { const out: any[] = []; for (const c of cmds) out.push(await redis(...c)); return out; };
+
   return {
     redis,
+    pipeline,
+    lists,
     kv,
     sets,
     hashes,
@@ -116,6 +133,7 @@ export function call(handler: (req: any, res: any) => Promise<any>, req: { metho
       status(s: number) { status = s; return res; },
       json(b: any) { resolve({ status, body: b }); return res; },
       end() { resolve({ status, body: null }); return res; },
+      send(b: any) { resolve({ status, body: b }); return res; },
       setHeader() { return res; },
     };
     Promise.resolve(handler({ headers: {}, ...req }, res)).catch(reject);

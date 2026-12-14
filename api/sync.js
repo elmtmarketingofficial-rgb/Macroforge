@@ -15,8 +15,14 @@
 import { configured as storeConfigured, redis as storeRedis } from './_store.js';
 import { CODE_RE, MAX_BYTES, keysFor, syncKeyOf, CAS_LUA, carryOver, sendsEveryKey, pullCodeOf } from './_sync-core.js';
 import { createElite } from './_elite-core.js';
+import { addressLimitKey, withinLimit, ipOf } from './_limit.js';
 
-export function createSyncHandler({ redis, configured, onDelete }) {
+/* 14 Dec 2026: a push that creates a new sync code (base 0) counts against its
+   address bucket (IPv6 by /64): 20 new codes a day. A code that already exists
+   syncs as before, however often. */
+export const NEW_CODES_PER_ADDRESS_PER_DAY = 20;
+
+export function createSyncHandler({ redis, configured, onDelete, env = process.env }) {
   return async function handler(req, res) {
     if (!configured) return res.status(503).json({ error: 'storage not configured' });
 
@@ -58,6 +64,9 @@ export function createSyncHandler({ redis, configured, onDelete }) {
       }
       const body = JSON.stringify(upload);
       if (body.length > MAX_BYTES) return res.status(413).json({ error: 'payload too large' });
+      if (base === 0 && !(await withinLimit(redis, addressLimitKey(ipOf(req), 'synccreate', { env }), NEW_CODES_PER_ADDRESS_PER_DAY))) {
+        return res.status(429).json({ error: 'Too many new sync codes from this connection today. Your data is safe on this device; try again tomorrow.' });
+      }
       const result = Number(await redis('EVAL', CAS_LUA, '2', k.rev, k.data, String(base), body));
       if (result > 0) return res.status(200).json({ rev: result });
       return res.status(409).json({ rev: -result }); // stale baseRev — pull, merge, retry

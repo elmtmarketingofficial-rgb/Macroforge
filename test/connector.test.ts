@@ -1831,8 +1831,12 @@ describe('security review, 13 Dec 2026', () => {
     for (const path of ['/', '/index.html', '/join', '/landing.html', '/connect', '/connect.html']) {
       expect(headersOf(path)).toMatchObject({ 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "frame-ancestors 'none'" });
     }
-    expect(headersOf('/privacy')).toEqual({}); // control: the matcher can say no
-    expect((cfg.headers || []).map((h: any) => h.source).sort()).toEqual(['/', '/connect', '/connect.html', '/index.html', '/join', '/landing.html']);
+    // 14 Dec 2026: the legal pages are not frameable either, and there are the global and asset blocks (test/hardening-2026-12-14.test.ts)
+    for (const path of ['/privacy', '/privacy.html', '/terms', '/terms.html', '/support', '/support.html']) {
+      expect(headersOf(path)).toMatchObject({ 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "frame-ancestors 'none'" });
+    }
+    expect(headersOf('/api/elite')).toEqual({}); // control: the matcher can say no
+    expect((cfg.headers || []).map((h: any) => h.source).sort()).toEqual(['/', '/(.*)', '/assets/(.*)', '/connect', '/connect.html', '/index.html', '/join', '/landing.html', '/privacy', '/privacy.html', '/support', '/support.html', '/terms', '/terms.html']);
   });
 
   /* ---- left by the privacy branch ---- */

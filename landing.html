@@ -52,7 +52,6 @@
       .hero { display: grid; grid-template-columns: minmax(0, 1fr) 364px; gap: 56px; align-items: center; }
       .hero-shot { margin: 0; }
     }
-    @media (max-height: 480px) { .hero { padding-top: 20px; } header { padding-top: 12px; } }
     @media (prefers-reduced-motion: reduce) { .beta-chip .dot { animation: none; } }
     h1 { font-size: clamp(38px, 9vw, 62px); }
     h1 .lime { color: var(--lime); }
@@ -101,6 +100,7 @@
     .err { color: var(--orange); font-size: 13px; margin-top: 12px; display: none; }
     footer { padding: 46px 0 40px; color: var(--faint); font-size: 12.5px; display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
     footer a { color: var(--muted); text-decoration: none; display: inline-block; padding: 12px 0; }
+    @media (max-height: 480px) { .hero { padding-top: 20px; } header { padding-top: 12px; } .beta-chip { margin-bottom: 10px; } h1 { font-size: 38px; } .sub { margin: 10px 0 16px; font-size: 15px; } }
   </style>
 </head>
 <body>

@@ -26,7 +26,7 @@
     :root {
       --bg: #0c0c0e; --panel: #141418; --panel2: #1b1b21;
       --border: #27272f; --border-hi: #3a3a45;
-      --text: #f3f3f1; --muted: #8c8c96; --faint: #5b5b65;
+      --text: #f3f3f1; --muted: #8c8c96; --faint: #85858f;
       --lime: #cbff3a; --lime-dim: rgba(203,255,58,0.13); --orange: #ff7a45;
       --protein: #ff5d8f; --carbs: #46b8ff; --fat: #ffc24b;
     }
@@ -44,11 +44,21 @@
     .brand { font-size: 24px; }
     .tag { font-size: 12px; color: var(--faint); margin-top: 2px; }
     .hero { padding: 52px 0 8px; }
+    .hero-shot { margin: 32px 0 0; }
+    .hero-shot img { display: block; width: 100%; max-width: 364px; height: auto; border-radius: 18px; border: 1px solid var(--border-hi); background: var(--panel); }
+    a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+    @media (min-width: 1000px) {
+      .wrap { max-width: 1080px; }
+      .hero { display: grid; grid-template-columns: minmax(0, 1fr) 364px; gap: 56px; align-items: center; }
+      .hero-shot { margin: 0; }
+    }
+    @media (max-height: 480px) { .hero { padding-top: 20px; } header { padding-top: 12px; } }
+    @media (prefers-reduced-motion: reduce) { .beta-chip .dot { animation: none; } }
     h1 { font-size: clamp(38px, 9vw, 62px); }
     h1 .lime { color: var(--lime); }
     .sub { color: var(--muted); font-size: 17px; margin: 18px 0 26px; max-width: 560px; }
     .cta-row { display: flex; gap: 10px; flex-wrap: wrap; }
-    .btn { display: inline-flex; align-items: center; gap: 8px; border-radius: 14px; padding: 13px 22px; font-weight: 800; font-size: 15px; text-decoration: none; cursor: pointer; border: none; font-family: inherit; }
+    .btn { display: inline-flex; align-items: center; gap: 8px; border-radius: 14px; padding: 13px 22px; font-weight: 800; font-size: 15px; text-decoration: none; cursor: pointer; border: none; font-family: inherit; min-height: 44px; }
     .btn-primary { background: var(--lime); color: #0c0c0e; }
     .btn-primary:hover { filter: brightness(1.08); }
     .btn-ghost { background: var(--panel); color: var(--muted); border: 1px solid var(--border); }
@@ -77,10 +87,10 @@
     .signup h2 { font-size: 30px; }
     .signup p { color: var(--muted); font-size: 14px; margin: 10px 0 18px; }
     .form-row { display: flex; gap: 8px; flex-wrap: wrap; }
-    .form-row input[type=email] { flex: 1 1 220px; background: var(--panel2); border: 1px solid var(--border); border-radius: 12px; color: var(--text); padding: 13px 14px; font-size: 15px; font-family: inherit; outline: none; }
+    .form-row input[type=email] { flex: 1 1 220px; background: var(--panel2); border: 1px solid var(--border); border-radius: 12px; color: var(--text); padding: 13px 14px; font-size: 15px; font-family: inherit; }
     .form-row input[type=email]:focus { border-color: var(--lime); }
     .device-row { display: flex; gap: 8px; margin: 12px 0 4px; flex-wrap: wrap; }
-    .device-chip { background: var(--panel2); border: 1px solid var(--border); color: var(--muted); border-radius: 999px; padding: 7px 14px; font-size: 13px; font-weight: 600; cursor: pointer; font-family: inherit; }
+    .device-chip { background: var(--panel2); border: 1px solid var(--border); color: var(--muted); border-radius: 999px; padding: 7px 14px; font-size: 13px; font-weight: 600; cursor: pointer; font-family: inherit; min-height: 44px; }
     .device-chip.on { background: var(--lime-dim); border-color: rgba(203,255,58,0.45); color: var(--lime); }
     .fine { color: var(--faint); font-size: 12px; margin-top: 12px; }
     .consent { display: flex; gap: 9px; align-items: flex-start; margin-top: 14px; cursor: pointer; }
@@ -90,7 +100,7 @@
     .ok { color: var(--lime); font-weight: 700; font-size: 14px; margin-top: 12px; display: none; }
     .err { color: var(--orange); font-size: 13px; margin-top: 12px; display: none; }
     footer { padding: 46px 0 40px; color: var(--faint); font-size: 12.5px; display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-    footer a { color: var(--muted); text-decoration: none; }
+    footer a { color: var(--muted); text-decoration: none; display: inline-block; padding: 12px 0; }
   </style>
 </head>
 <body>
@@ -106,6 +116,7 @@
     </header>
 
     <div class="hero">
+      <div class="hero-text">
       <div class="beta-chip"><span class="dot"></span> FREE BETA — NO SIGNUP NEEDED</div>
       <h1 class="display">Plan from your <span class="lime">cart</span>.<br />Hit your macros.</h1>
       <p class="sub">
@@ -117,10 +128,14 @@
         <a class="btn btn-primary" href="/">Open MacroForge</a>
         <a class="btn btn-ghost" href="#join">Get updates</a>
       </div>
+      </div>
+      <figure class="hero-shot">
+        <img src="/join-week-plan.webp" width="364" height="667" alt="MacroForge's Plan my week: seven days of meals with one shopping list and an estimated total" />
+      </figure>
     </div>
 
     <section>
-      <div class="label">Why it's different</div>
+      <h2 class="label">Why it's different</h2>
       <div class="cards">
         <div class="card">
           <div class="icon">🛒</div>
@@ -156,7 +171,7 @@
     </section>
 
     <section>
-      <div class="label">How a week works</div>
+      <h2 class="label">How a week works</h2>
       <div class="steps">
         <div class="step"><div class="n">1</div><div><b>List your groceries.</b><span>Type a food and MacroForge fills in real nutrition. At the store, scan barcodes for instant verdicts — bought items land in your pantry.</span></div></div>
         <div class="step"><div class="n">2</div><div><b>Generate the week.</b><span>One tap turns your list and pantry into a meal plan aimed at your macros — with a straight answer about what you're short on.</span></div></div>
@@ -193,7 +208,7 @@
     </section>
 
     <footer>
-      <div>© 2026 MacroForge · <a href="/privacy">Privacy</a></div>
+      <div>© 2026 MacroForge · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/support">Help</a></div>
       <div>free while in beta</div>
     </footer>
   </div>

@@ -44,7 +44,7 @@ const shell = (bodyHtml, preheader, unsub) => `<!doctype html><html><head><meta 
             </td>
             <td style="vertical-align:middle;">
               <div style="font-family:${FONT};font-size:22px;font-weight:800;letter-spacing:1.5px;color:#f3f3f1;line-height:1.1;">MACROFORGE</div>
-              <div style="font-family:${FONT};font-size:12px;color:#5b5b65;letter-spacing:0.5px;">fuel &middot; plan &middot; train &middot; adapt</div>
+              <div style="font-family:${FONT};font-size:12px;color:#85858f;letter-spacing:0.5px;">fuel &middot; plan &middot; train &middot; adapt</div>
             </td>
           </tr>
         </table>
@@ -63,7 +63,7 @@ const shell = (bodyHtml, preheader, unsub) => `<!doctype html><html><head><meta 
 
       <tr><td style="padding:0 28px 26px;">
         <div style="height:1px;background:#1f1f25;font-size:0;line-height:0;">&nbsp;</div>
-        <div style="font-family:${FONT};font-size:12px;color:#5b5b65;line-height:1.6;padding-top:16px;">
+        <div style="font-family:${FONT};font-size:12px;color:#85858f;line-height:1.6;padding-top:16px;">
           You're getting this because you signed up for the MacroForge beta.<br />
           Reply to this email any time — it reaches a person, not a robot.<br />
           Don't want these emails? <a href="${esc(unsub)}" style="color:#8c8c96;">Unsubscribe</a>

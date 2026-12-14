@@ -3437,14 +3437,16 @@ export default function App() {
           <div className="flex items-center justify-center py-20" style={{ color: T.faint }}><div className="text-sm">Loading your data…</div></div>
         ) : tab === 'today' ? (
           <>
-          {/* offered after they have had value from the app, never before */}
+          {trainerNews.length > 0 && <div className="mb-3"><TrainerNewsCard rows={trainerNews} onDismiss={dismissNews} /></div>}
+          <TodayView settings={effSettings} setSettings={setSettings} log={log} setLog={setLog} foods={foods} recipes={recipes} ensureFood={ensureFood} plan={plan} streak={streak} water={water} setWater={setWater} onConsume={takeStock} onRestore={giveStock} />
+          {/* offered after they have had value from the app, never before; below the day so the first log's result is seen first */}
           {!invited && log.length > 0 && !emailPromptState && (
+            <div className="mt-3">
             <EmailPrompt
               onDismiss={() => { setEmailPromptState('dismissed'); try { localStorage.setItem('mf2_emailprompt', 'dismissed'); } catch {} }}
               onKeyRedeemed={() => setInvited(true)} accessLine={accessLine} />
+            </div>
           )}
-          {trainerNews.length > 0 && <div className="mb-3"><TrainerNewsCard rows={trainerNews} onDismiss={dismissNews} /></div>}
-          <TodayView settings={effSettings} setSettings={setSettings} log={log} setLog={setLog} foods={foods} recipes={recipes} ensureFood={ensureFood} plan={plan} streak={streak} water={water} setWater={setWater} onConsume={takeStock} onRestore={giveStock} />
           </>
         ) : tab === 'plan' ? (
           <PlanView settings={effSettings} setSettings={setSettings} plan={plan} setPlan={setPlan} groceries={groceries} setGroceries={setGroceries} pantry={pantry} setPantry={setPantry} foods={foods} recipes={recipes} ensureFood={ensureFood} log={log} meals={meals} onUnknownScan={recordUnknownScan}

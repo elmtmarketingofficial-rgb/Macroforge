@@ -61,22 +61,22 @@ const inviteHtml = (link, key, unsub) => `<!doctype html><html><body style="marg
   <p style="color:#c9c9cf;margin:0 0 18px;">MacroForge is a macro tracker that starts where your week actually starts: the grocery store. It builds your meal plan from the food you'll actually have, and while you're shopping you can scan a barcode and find out whether that item is worth buying for the week you're having.</p>
 
   <p style="margin:0 0 10px;"><a href="${link}" style="display:inline-block;background:#cbff3a;color:#0c0c0e;font-weight:800;text-decoration:none;padding:13px 24px;border-radius:12px;">Open MacroForge</a></p>
-  <p style="color:#5b5b65;font-size:12px;margin:0 0 26px;">This link switches on 30 photo scans a day on the device you open it on. On another device? Enter your key under Settings → Updates & photo scans: <span style="color:#c9c9cf;font-family:ui-monospace,monospace;">${key}</span></p>
+  <p style="color:#85858f;font-size:12px;margin:0 0 26px;">This link switches on 30 photo scans a day on the device you open it on. On another device? Enter your key under Settings → Updates & photo scans: <span style="color:#c9c9cf;font-family:ui-monospace,monospace;">${key}</span></p>
 
-  <div style="font-size:11px;letter-spacing:1.5px;color:#5b5b65;font-weight:700;margin-bottom:10px;">THREE THINGS FIRST</div>
+  <div style="font-size:11px;letter-spacing:1.5px;color:#85858f;font-weight:700;margin-bottom:10px;">THREE THINGS FIRST</div>
   <p style="color:#c9c9cf;margin:0 0 10px;"><b style="color:#f3f3f1;">1. Install it.</b> Your browser will offer &ldquo;Add to Home Screen&rdquo; or &ldquo;Install app&rdquo;. It then runs like a normal app and works offline.</p>
   <p style="color:#c9c9cf;margin:0 0 10px;"><b style="color:#f3f3f1;">2. Do the setup.</b> It asks height, weight and age to work out your targets. Don't skip it — the planner and the scanner both need targets to be useful.</p>
   <p style="color:#c9c9cf;margin:0 0 22px;"><b style="color:#f3f3f1;">3. Save your sync code.</b> No accounts, no passwords: the code links phone and laptop to one history, kept on MacroForge's server, and is your backup. Without a code, what you log stays on your device.</p>
 
-  <div style="font-size:11px;letter-spacing:1.5px;color:#5b5b65;font-weight:700;margin-bottom:10px;">WHAT WOULD HELP MOST</div>
+  <div style="font-size:11px;letter-spacing:1.5px;color:#85858f;font-weight:700;margin-bottom:10px;">WHAT WOULD HELP MOST</div>
   <p style="color:#c9c9cf;margin:0 0 6px;">&bull; Log a few days of food</p>
   <p style="color:#c9c9cf;margin:0 0 6px;">&bull; Add groceries, then Plan &rarr; &ldquo;Generate plan from groceries&rdquo;</p>
   <p style="color:#c9c9cf;margin:0 0 22px;">&bull; Scan things at the store and tell me if the verdicts feel right</p>
 
   <p style="color:#c9c9cf;margin:0 0 22px;">Feedback goes straight to me inside the app: <b style="color:#f3f3f1;">Settings &rarr; Send feedback</b>. Bugs, confusion, anything that annoys you — the annoying stuff is the most useful thing you can send.</p>
 
-  <p style="color:#5b5b65;font-size:13px;margin:0;border-top:1px solid #27272f;padding-top:18px;">It's early, so expect rough edges. Free now, free for the whole beta.<br />&mdash; Ethan</p>
-  <p style="color:#5b5b65;font-size:12px;margin:18px 0 0;">Don't want these emails? <a href="${unsub}" style="color:#8c8c96;">Unsubscribe</a></p>
+  <p style="color:#85858f;font-size:13px;margin:0;border-top:1px solid #27272f;padding-top:18px;">It's early, so expect rough edges. Free now, free for the whole beta.<br />&mdash; Ethan</p>
+  <p style="color:#85858f;font-size:12px;margin:18px 0 0;">Don't want these emails? <a href="${unsub}" style="color:#8c8c96;">Unsubscribe</a></p>
 </div></body></html>`;
 
 /** Fire the invite. Returns quietly if no mail provider is configured, and

@@ -360,6 +360,44 @@ outside this file and need someone with edit rights on them:
    new one. Left: re-seed the Developer device (Ethan's, with the line he
    was given).
 
+## Security, speed and design pass — live 16 Dec 2026 (main b072546)
+
+Ethan asked for MacroForge and the /join page "up to par" (security, speed,
+efficiency, design) on 14 Dec. Live since 16 Dec 2026, about 09:45 Central,
+on his yes. Commits fe73111 (hardening), 5e28a91 + c2aac2b (design), 643251f
+(four wording changes he approved with the push), b072546 (web design review fixes).
+
+- **Abuse limits** (`api/_limit.js`): sign-ups 10 an hour per address and 500 a
+  day in total; feedback 10 a day per address and 300 a day in total; sync codes
+  20 a day per address; photo scans 1,000 a day in total (then "busy today");
+  admin tokens 10 wrong tries an hour. IPv6 is counted per /64. Limits fail open
+  if Redis is down.
+- **Other server checks:** push subscriptions only to the known push services;
+  the cron key is compared in constant time; analytics source names are capped
+  at 400; reports are capped at 5,000 barcodes.
+- **Headers on every page:** nosniff, Referrer-Policy and Permissions-Policy
+  (camera for the site only). The legal pages also refuse framing. Built files
+  are cached for a year.
+- **Design:** a picture of Plan my week on /join; grey text made readable
+  (#85858f); the email card moved below the day in the app; focus rings; 44 px
+  tap targets; reduced motion respected; legal pages readable at 320 px.
+- **Checked live on 16 Dec:**
+  - headers on /, /join, /connect, /privacy, /terms and /support;
+  - one photo scan (200 in 3.7 s);
+  - the server logs;
+  - /join at 390 and 1900 px and the app at 390 px, with no sideways scroll.
+  Tests: 542/542, with no network calls during the run.
+- **Not done yet, in order:**
+  - font preloads;
+  - dropping the barcode and chart code from the offline cache;
+  - one Redis call per assistant request;
+  - major library upgrades, one at a time (lucide, recharts, React 19, Vite and
+    Vitest, then Tailwind 4);
+  - a Content-Security-Policy in report-only mode;
+  - og tags on the legal pages;
+  - a desktop layout for the app;
+  - a fresh /join picture (the current one shows the week of 14–20 Dec).
+
 ## Privacy fixes — 12 Dec 2026 (branch `fix/privacy-truth`)
 
 Made so a first privacy policy can be true. Each fix, with its evidence and

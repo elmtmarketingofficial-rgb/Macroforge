@@ -297,6 +297,19 @@ outside this file and need someone with edit rights on them:
    $99 a year. Spend is being held down for now. 3 of the 4 signups with a known
    device are iPhone, so Android-first serves the minority and iOS is the
    expensive one. *Raised 9 Nov.*
+   **16 Dec 2026:** Ethan asked again how to get MacroForge onto the app stores.
+   - **Recommended:** Apple first. Enroll as an individual, so the seller shown is
+     "Ethan Leard-Means". Enrolling as a company needs a formed LLC and a D-U-N-S
+     number, and MacroForge has neither. Apple converts an individual account to a
+     company one on request.
+   - **App:** Capacitor around the existing app, with native camera and push. Leave
+     the EU out until there is an LLC, because EU business sellers must show their
+     address and phone on the store page.
+   - **His answer:** he read Apple's enrollment page and said the $99 has to wait
+     ("I'll have to do that later"). Nothing is built. The PC runs Windows and there
+     is no account, so an iPhone build could not be tested until he enrolls.
+   - **Until then:** the app's own iPhone guide (Share, then Add to Home Screen) is
+     the install route.
 7. **Afterload's launch shape** — compromise/dropship start versus a tiny
    catalogue he can stand behind. Explicitly his call per the handoff; the
    engineering side owes him a one-page choice, not a recommendation.

@@ -12,6 +12,13 @@ already done. Correct it in the same session, and date the correction.
 
 ## Where things actually stand
 
+> **21 Dec 2026: the table below is a 13 Oct snapshot, kept for history.** It
+> still shows `/api/photo` at 503 and production on the 30 Aug deployment;
+> both are out of date. Photo logging returned 200 on 16 Dec, and production
+> has been deployed several times since, most recently 16 Dec. For today's state, read
+> `START-HERE.md` and the dated sections further down, latest first. A fresh
+> health check has not been run since 16 Dec.
+
 **Full stack health check — 13 Oct 2026.** Every line below was exercised
 against production this session, not inferred:
 
@@ -332,6 +339,9 @@ outside this file and need someone with edit rights on them:
    catalogue he can stand behind. Explicitly his call per the handoff; the
    engineering side owes him a one-page choice, not a recommendation.
    *Raised 9 Nov.*
+   **21 Dec:** the one-page choice exists. It was written 9 Nov in Afterload's own folder
+   (`C:\Users\ethan\Projects\Afterload\DECISION-LAUNCH-SHAPE.md`). What he chose
+   is in Afterload's records, not here.
 8. ~~**How hard the under-13 refusal should be.**~~ **Ruled 12 Dec by the
    engineering lead: refusing the calculator is enough, no hard stop.** The
    privacy policy should describe it that way. The question as raised:
@@ -440,7 +450,7 @@ macroforge.club since 13 Dec 2026** (main e697273, with the connector).
   `X-Sync-Code` header; `api/sync.js` still accepts `?code=` for copies of the
   app cached before the change. Remove that fallback (`pullCodeOf` in
   `api/_sync-core.js`) no sooner than 30 days after the deploy that carries
-  this branch. The app offers its update whenever it comes to the
+  this branch (13 Dec 2026, so from 12 Jan 2027). The app offers its update whenever it comes to the
   foreground, so a copy older than that gets one sync error, then the
   update. (30 days is the engineer's default, not a measured figure.)
 - **The old `?token=` admin read.** The Developer screen sends the admin

@@ -1,8 +1,14 @@
 # MacroForge v2
 
+**New here? Read [START-HERE.md](START-HERE.md) first** (what this is, where it
+stands, who to ask). This file covers running the code.
+
 Macros, meal planning, auto-generated groceries, training log, and an adaptive
-TDEE coach — a local-first PWA. All data lives on-device in IndexedDB; no
-accounts, no backend.
+TDEE coach — a local-first PWA. Data lives on-device in IndexedDB. A small
+server (`api/`) adds optional device sync, reminders, photo logging, the
+trainer side and the AI-assistant connector. There are no passwords: a private
+sync code is the identity. *(Corrected 21 Dec 2026; this said "no accounts, no
+backend", which stopped being true in August.)*
 
 ## Run it
 

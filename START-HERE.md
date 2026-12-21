@@ -7,7 +7,8 @@ If this page and the live site disagree, the live site is right. Fix this page a
 
 A free app for macros, meal plans, grocery lists and a training log, at **macroforge.club**.
 It runs in the phone's browser and can be added to the home screen. It is not in any app store.
-Ethan built it. Nothing is sold yet. The rule above all others: no billing until people are seen using the free app.
+Ethan built it and runs it himself. Its partner business is the Afterload shop: a joint membership is planned but not built.
+Nothing is sold yet, on purpose. The rule above all others: no billing until people are seen using the free app.
 
 ## 2. Where it stands today
 
@@ -21,7 +22,9 @@ Ethan built it. Nothing is sold yet. The rule above all others: no billing until
   - App-store listing: parked until Ethan pays Apple's $99 a year ("later", 16 Dec).
   - ChatGPT directory listing: waits on Ethan.
   - Membership and billing: not until people are seen using the app.
-- **Usage, last read 7 Dec** (28 days): 4 people opened the app, 0 signed up, 0 logged food.
+- **Usage, last read 7 Dec** (28 days): 4 people opened the app, 0 logged food.
+  - 0 left an email, but no one has to: the email card is optional.
+  - The open problem is what happens after someone opens the app.
 
 ## 3. The next three things
 
@@ -51,9 +54,19 @@ After those: the rest of the 16 Dec list in `ROADMAP.md`. Two code clean-ups (ol
   - Afterload's last written handoff: `C:\Users\ethan\jarvis\work\handoffs\HANDOFF-AFTERLOAD.md` (9 Nov).
 - **Member mail:**
   - It arrives at `ethan@macroforge.club`, Ethan's inbox; `info@` lands in the same inbox. Ethan answers it, and no one else is named.
-  - There is no password sign-in. A private **sync code** is the member's identity.
-  - A lost code cannot be recovered (the Terms say so). Any device still linked shows the code under Settings → Device sync.
+  - Those are the only two working addresses. `support@`, `hello@` and the rest bounce, so never give them out.
+- **"I can't sign in":**
+  - There is no password sign-in. A private **sync code** is the member's identity. First ask what they were trying to open:
+    - a second device;
+    - the AI-assistant page at `/connect`, which takes the sync code or an approval in the app;
+    - the trainer side (Elite), where clients add a trainer by the trainer's code.
+  - A lost code cannot be recovered. MacroForge stores only a one-way scramble of it (see the Terms and `/support`).
+  - Any device still linked shows the code under Settings → Device sync.
+  - With no linked device, nobody can reach the synced copy, and the member creates a new code.
   - Never ask a member for their code.
+- **"Is the app healthy?"** Open `macroforge.club` and log a food.
+  - For a full check (photo logging, reminders, server logs, usage), ask the engineering chat.
+  - The last full check was 16 Dec.
 
 ## 5. Where things are kept
 

@@ -244,6 +244,13 @@ questions.
 
 7. **Publish `info@macroforge.club` only.** `ethan@` is the real mailbox;
    `info@` is an alias. Everything else on the domain hard-bounces.
+   **21 Dec 2026:** the support, privacy and terms pages (live since 13 Dec) and
+   the ChatGPT listing's `plugin.json` showed `ethan@`. Ethan was asked which
+   address the public should see, and answered "info@ only". The fix is on branch
+   `support-address-info`, with `test/public-address.test.ts` guarding it, and
+   it goes live only on his word. Two places outside the code still carry `ethan@`:
+   the `REPLY_TO` setting on invite and broadcast mail, and replies sent from the
+   Zoho inbox. Both are his to change.
 
 ---
 

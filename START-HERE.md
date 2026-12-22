@@ -36,6 +36,7 @@ Nothing is sold yet, on purpose. The rule above all others: no billing until peo
    - Until then, the engineering chat tests it on the day any post mentions it.
 3. **Send the ChatGPT directory listing.**
    - Ethan: choose how the demo video is made, then press Submit himself.
+   - Upload the ZIP packed on 22 Dec (`chatgpt-plugin/dist/macroforge-1.0.0.zip`), not the 13 Dec one, which still shows `ethan@`.
    - The engineering chat sets the portal's token afterwards.
 
 After those: the rest of the 16 Dec list in `ROADMAP.md`. Two code clean-ups (old sync-code and admin-token fallbacks) may be done from 12 Jan 2027.
@@ -55,7 +56,7 @@ After those: the rest of the 16 Dec list in `ROADMAP.md`. Two code clean-ups (ol
 - **Member mail:**
   - It arrives at `ethan@macroforge.club`, Ethan's inbox; `info@` lands in the same inbox. Ethan answers it, and no one else is named.
   - Those are the only two working addresses. `support@`, `hello@` and the rest bounce, so never give them out.
-  - The public sees `info@macroforge.club` only (Ethan, 21 Dec). The pages still showing `ethan@` are fixed on branch `support-address-info`, which goes live on his word.
+  - The public sees `info@macroforge.club` only (Ethan, 21 Dec; live on the site since 22 Dec). Invite emails still reply to `ethan@`, and that setting is Ethan's to change.
 - **"I can't sign in":**
   - There is no password sign-in. A private **sync code** is the member's identity. First ask what they were trying to open:
     - a second device;

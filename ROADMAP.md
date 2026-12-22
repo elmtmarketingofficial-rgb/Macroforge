@@ -246,11 +246,16 @@ questions.
    `info@` is an alias. Everything else on the domain hard-bounces.
    **21 Dec 2026:** the support, privacy and terms pages (live since 13 Dec) and
    the ChatGPT listing's `plugin.json` showed `ethan@`. Ethan was asked which
-   address the public should see, and answered "info@ only". The fix is on branch
-   `support-address-info`, with `test/public-address.test.ts` guarding it, and
-   it goes live only on his word. Two places outside the code still carry `ethan@`:
+   address the public should see, and answered "info@ only". The fix is guarded
+   by `test/public-address.test.ts`. Two places outside the code still carry `ethan@`:
    the `REPLY_TO` setting on invite and broadcast mail, and replies sent from the
    Zoho inbox. Both are his to change.
+   **22 Dec 2026:** live on his yes (main 79e143e). The live support, privacy and
+   terms pages were read once each: `info@` only, no `ethan@`. A fresh ChatGPT
+   listing ZIP was packed the same day at `chatgpt-plugin/dist/macroforge-1.0.0.zip`
+   (not in git). It differs from the 13 Dec ZIP only in the `email` line. The
+   13 Dec ZIP in the `listing-1213` worktree still says `ethan@`, so it is not the
+   one to upload.
 
 ---
 

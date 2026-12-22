@@ -55,6 +55,7 @@ After those: the rest of the 16 Dec list in `ROADMAP.md`. Two code clean-ups (ol
 - **Member mail:**
   - It arrives at `ethan@macroforge.club`, Ethan's inbox; `info@` lands in the same inbox. Ethan answers it, and no one else is named.
   - Those are the only two working addresses. `support@`, `hello@` and the rest bounce, so never give them out.
+  - The public sees `info@macroforge.club` only (Ethan, 21 Dec). The pages still showing `ethan@` are fixed on branch `support-address-info`, which goes live on his word.
 - **"I can't sign in":**
   - There is no password sign-in. A private **sync code** is the member's identity. First ask what they were trying to open:
     - a second device;

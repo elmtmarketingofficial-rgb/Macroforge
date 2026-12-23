@@ -1,6 +1,6 @@
 # MacroForge: start here
 
-As of 21 Dec 2026. One page; the full record is `ROADMAP.md`.
+As of 22 Dec 2026. One page; the full record is `ROADMAP.md`.
 If this page and the live site disagree, the live site is right. Fix this page and date the fix.
 
 ## 1. What this business is
@@ -16,8 +16,8 @@ Nothing is sold yet, on purpose. The rule above all others: no billing until peo
   - the app: open to anyone, no sign-up needed since 9 Nov;
   - pages: `/join` (the welcome page), `/support`, `/privacy`, `/terms` and `/connect`;
   - features: photo logging (reads a meal photo; it worked when tested on 16 Dec), "Plan my week", the trainer side (Elite), and the AI-assistant connector at `macroforge.club/mcp`.
-  - Last release: the security, speed and design release on 16 Dec.
-- **Built but not live:** two roadmap notes on the laptop, waiting for Ethan's next approved push.
+  - Last release: 22 Dec, when the public contact address changed to `info@`. Before that: the security, speed and design release on 16 Dec.
+- **Built but not live:** nothing, as of 22 Dec.
 - **Planned or parked:**
   - App-store listing: parked until Ethan pays Apple's $99 a year ("later", 16 Dec).
   - ChatGPT directory listing: waits on Ethan.

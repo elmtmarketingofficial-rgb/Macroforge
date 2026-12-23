@@ -256,6 +256,12 @@ questions.
    (not in git). It differs from the 13 Dec ZIP only in the `email` line. The
    13 Dec ZIP in the `listing-1213` worktree still says `ethan@`, so it is not the
    one to upload.
+   **22 Dec 2026, later:** on his yes, `REPLY_TO` was changed to `info@macroforge.club`
+   (one setting covering production, preview and development; read back as `info@`
+   on production and preview). Production was then redeployed with the same code
+   (79e143e). Invite and broadcast replies now go to `info@`. No test email was sent.
+   The one place still showing `ethan@` is replies Ethan sends from Zoho, which
+   are his to switch to `info@`.
 
 ---
 
